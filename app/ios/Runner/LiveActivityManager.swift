@@ -1,0 +1,93 @@
+// Live Activity 的管理器与其执行抽象。不 import ActivityKit，macOS 可测。
+// SystemActivityRunner（真正调 ActivityKit）在 iOS-only 的 LiveActivityAttributes.swift
+// 里；本文件只含协议、管理器状态机，供 SPM 包测试。
+
+/// 抽象 ActivityKit 调用以便测试。request 传三个字段而非 ActivityAttributes，
+/// 使本文件不依赖 iOS-only 类型。
+protocol ActivityRunner: AnyObject {
+  func request(runRef: String, host: String, sessionId: String, content: LiveContentState)
+  func update(content: LiveContentState)
+  func end()
+}
+
+/// Runner 侧的活动生命周期管理：执行 planLiveActivity 的决策 + 维护状态机。
+/// 决策正确性由 planLiveActivity 的测试覆盖；本类是状态机编排层。
+class LiveActivityManager {
+  private(set) var currentRunRef: String?
+  private(set) var isAppForeground = false
+  private var revisionCounter = 0
+  private var noPetState = false
+  /// 后台收到但没创建的有效状态（决策 1：后台不创建）。回前台时若无活动，用它创建。
+  private var pending: LiveActivityPlan?
+  let runner: ActivityRunner
+
+  init(runner: ActivityRunner) {
+    self.runner = runner
+  }
+
+  /// App 前后台变化（iOS 胶水里由前台通知驱动；测试直接设值）。
+  func setForeground(_ foreground: Bool) {
+    isAppForeground = foreground
+    if foreground { reconcileOnForeground() }
+  }
+
+  /// App 回前台时显式校正（fireImmediately 不重触发，见设计稿决策 7）：
+  /// 「暂时没有宠物状态」且有活动 → 结束；无活动但有后台漏掉的 pending → 创建。
+  func reconcileOnForeground() {
+    if noPetState, currentRunRef != nil {
+      runner.end()
+      currentRunRef = nil
+      noPetState = false
+      revisionCounter = 0
+      return
+    }
+    if currentRunRef == nil, let p = pending {
+      guard let runRef = p.runRef, let host = p.host,
+            let sessionId = p.sessionId, let state = p.state else { pending = nil; return }
+      runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state)
+      currentRunRef = runRef
+      revisionCounter = state.revision
+      pending = nil
+    }
+  }
+
+  func applyLivePush(_ push: [String: Any]?, occurredAt: Int = 0) {
+    let plan = planLiveActivity(
+      push: push, currentRunRef: currentRunRef,
+      isAppForeground: isAppForeground,
+      nextRevision: revisionCounter + 1, occurredAt: occurredAt)
+    switch plan.decision {
+    case .none:
+      if push?["activity"] == nil {
+        noPetState = true
+        pending = nil            // 没有有效状态了，pending 作废
+      } else if currentRunRef == nil && !isAppForeground {
+        pending = plan           // 后台有效状态：记住，回前台再创建
+      }
+    case .create:
+      if currentRunRef != nil { runner.end() }
+      revisionCounter = 0
+      guard let runRef = plan.runRef, let host = plan.host,
+            let sessionId = plan.sessionId, let state = plan.state else { return }
+      runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state)
+      currentRunRef = runRef
+      noPetState = false
+      pending = nil
+    case .update:
+      guard let state = plan.state else { return }
+      runner.update(content: state)
+      noPetState = false
+    case .end:
+      runner.end()
+      currentRunRef = nil
+      noPetState = false
+      revisionCounter = 0
+      pending = nil
+    case .discard:
+      break
+    }
+    if plan.decision == .create || plan.decision == .update {
+      revisionCounter += 1
+    }
+  }
+}
