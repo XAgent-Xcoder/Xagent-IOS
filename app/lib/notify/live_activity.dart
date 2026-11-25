@@ -37,6 +37,7 @@ class LiveActivity {
     this.since,
     this.target,
     this.eventId,
+    this.waitingKind,
   });
 
   final LiveKind kind;
@@ -63,6 +64,9 @@ class LiveActivity {
   /// The request it waits on.
   final String? eventId;
 
+  /// 'approval' or 'question' — only set when [kind] is [LiveKind.waiting].
+  final String? waitingKind;
+
   Map<String, Object?> toMap() => {
     'kind': kind.name,
     'title': title,
@@ -73,6 +77,7 @@ class LiveActivity {
     'sinceMs': ?since?.millisecondsSinceEpoch,
     if (target case final target?) ...target.toMap(),
     'eventId': ?eventId,
+    if (waitingKind != null) 'waitingKind': waitingKind,
   };
 
   @override
@@ -143,16 +148,17 @@ LiveActivity? liveActivityOf({
   // More conversations than the one it names: 「· 3 个对话在跑」.
   String counted(String line) => roots.length > 1 ? '$line · ${l10n.liveRunsCount(roots.length)}' : line;
 
-  LiveActivity make(LiveKind kind, String text, String chip, String publicText, {String? eventId}) => LiveActivity(
+  LiveActivity make(LiveKind kind, String text, String chip, String publicText, {String? eventId, String? waitingKind}) => LiveActivity(
     kind: kind,
     title: alertTitle(title),
     text: text,
     chip: chip,
     publicText: publicText,
     mood: pet.state,
-    since: kind == LiveKind.running || kind == LiveKind.waiting ? started(target) : null,
+    since: started(target),
     target: target,
     eventId: eventId,
+    waitingKind: waitingKind,
   );
 
   LiveActivity? runningAs(PetStateName state) {
@@ -176,6 +182,7 @@ LiveActivity? liveActivityOf({
         question ? l10n.liveChipQuestion : l10n.liveChipApproval,
         l10n.livePublicWaiting,
         eventId: request?.key,
+        waitingKind: question ? 'question' : 'approval',
       );
     case PetStateName.attention when !pet.foreground && showDone:
       return make(LiveKind.done, l10n.statePetDone, l10n.liveChipDone, l10n.livePublicDone);
