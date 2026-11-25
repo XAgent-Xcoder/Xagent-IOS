@@ -1,4 +1,4 @@
-// Incoming app links (`dshgo://…`, the https landing
+// Incoming app links (`xagent://…`, the https landing
 // links once App Links are verified) and files opened with / shared to the
 // app, routed to the feature that owns them. Native side:
 // android/.../links/LinksPlugin.kt (MethodChannel `dsh/links`).
@@ -12,7 +12,7 @@
 //   });
 //   router.registerLinkHandler('forum/auth', …); // host + path prefix, longest wins
 //   router.registerLinkHandler('example.com/s', …); // https: the URL's host
-//   router.registerFileHandler('dshgo', (file) async { … }); // file:// by extension
+//   router.registerFileHandler('xagent', (file) async { … }); // file:// by extension
 //   router.registerFileFallback((file) async { … }); // files no extension claims
 //   off(); // unregister
 //
@@ -20,11 +20,11 @@
 //   toasts), null while the home shell isn't on screen.
 //
 // Reserved hosts: `share` (分享码, lib/share_code), `forum` (community login,
-// e.g. `dshgo://forum/auth?payload=…`), `open` (a page of the app,
+// e.g. `xagent://forum/auth?payload=…`), `open` (a page of the app,
 // links/page_links.dart), and the share host's own name for
-// hosted conversation links (`dshgo://go.dshtui.com/c/…`, the same as its
+// hosted conversation links (`xagent://go.dshtui.com/c/…`, the same as its
 // https links; registered by [LinkHost] itself, lib/ui/share_hosted/) and
-// the official market's plugin pages (`dshgo://go.dshtui.com/p/…`,
+// the official market's plugin pages (`xagent://go.dshtui.com/p/…`,
 // links/plugin_links.dart).
 //
 // ── Delivery ────────────────────────────────────────────────────────────────
@@ -54,9 +54,11 @@ import 'page_links.dart' show pageLinkResolverProvider, registerPageLinks;
 import 'plugin_links.dart' show registerPluginLinks;
 
 import '../l10n/l10n.dart';
+import '../state/notify_state.dart' show chatAlertsProvider;
+import 'notify_links.dart' show registerNotifyLinks;
 
 /// Scheme of the app's own links.
-const appLinkScheme = 'dshgo';
+const appLinkScheme = 'xagent';
 
 /// The native bridge: a broadcast stream of incoming links.
 class AppLinks {
@@ -68,7 +70,7 @@ class AppLinks {
 
   /// Scheme of the placeholder for a file the native side couldn't read (too
   /// large, unreadable); its path is the file's name.
-  static const unreadableScheme = 'x-dshgo-unreadable';
+  static const unreadableScheme = 'x-xagent-unreadable';
 
   final MethodChannel _channel;
   late final StreamController<Uri> _controller;
@@ -343,6 +345,7 @@ class _LinkHostState extends ConsumerState<LinkHost> {
   late final VoidCallback _offHosted;
   late final VoidCallback _offPlugins;
   late final VoidCallback _offPages;
+  late final VoidCallback _offNotify;
 
   @override
   void initState() {
@@ -352,12 +355,17 @@ class _LinkHostState extends ConsumerState<LinkHost> {
     _offHosted = registerHostedLinks(_router);
     // A plugin's page in the official market: its detail sheet.
     _offPlugins = registerPluginLinks(_router);
-    // `dshgo://open/<page>`: the guide's links to the app's own pages.
+    // `xagent://open/<page>`: the guide's links to the app's own pages.
     _offPages = registerPageLinks(
       _router,
       session: () => ref.read(currentSessionProvider),
       page: ref.read(pageLinkResolverProvider),
     );
+    // xagent://notify/open?host=…&sessionId=… — the live activity / lock
+    // screen card tap: open that conversation.
+    _offNotify = registerNotifyLinks(_router, open: (host, sessionId) async {
+      ref.read(chatAlertsProvider.notifier).open(host, sessionId);
+    });
     // After the first frame: the home route is laid out before a sheet opens.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _router.attach(context, toast: _toast);
@@ -374,6 +382,7 @@ class _LinkHostState extends ConsumerState<LinkHost> {
     _offHosted();
     _offPlugins();
     _offPages();
+    _offNotify();
     _router.detach(context);
     super.dispose();
   }

@@ -51,11 +51,17 @@ final class DshGoChannels {
   private let stubChannelNames: [String]
   private var tapSink: FlutterEventSink?
   private var actionSink: FlutterEventSink?
+  private var stashedLaunchLink: String?
 
   /// 通知被点开：载荷从通知自身的 userInfo 取（冷启动后内存 map 已丢，但
   /// UNNotificationRequest 还在），推给 dsh/notify/taps。
   func emitTap(payload: [AnyHashable: Any]) {
     tapSink?(payload)
+  }
+
+  /// 冷启动时系统用 URL 唤起 App 的暂存。ready 调用时投递一次，然后清空。
+  func stashLaunchLink(_ absoluteString: String) {
+    stashedLaunchLink = absoluteString
   }
 
   /// AppDelegate / SceneDelegate 转发深链 / file:// URL 过来（dsh/links native→Dart 推送）。
@@ -212,9 +218,16 @@ final class DshGoChannels {
 
   // ── dsh/links：深链（native→Dart push） ─────────────────────────────
   private func wireLinks() {
-    linksChannel.setMethodCallHandler { call, result in
+    linksChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterMethodNotImplemented); return }
       switch call.method {
-      case "ready": result(true)
+      case "ready":
+        // Flutter 就绪：投递冷启动暂存的深链（只一次），之后清空。
+        if let stashed = stashedLaunchLink {
+          stashedLaunchLink = nil
+          pushLink(stashed)
+        }
+        result(true)
       default: result(FlutterMethodNotImplemented)
       }
     }
