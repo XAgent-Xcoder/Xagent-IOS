@@ -85,7 +85,7 @@ func planLiveActivity(
   if currentRunRef == nil {
     return isAppForeground
       ? LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: state)
-      : LiveActivityPlan(decision: .none)
+      : LiveActivityPlan(decision: .none, runRef: runRef, host: host, sessionId: sessionId, state: state)
   }
   if currentRunRef == runRef {
     // 同一轮（含 done/failed）：更新原卡

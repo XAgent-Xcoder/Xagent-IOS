@@ -32,7 +32,8 @@ class LiveActivityManager {
   }
 
   /// App 回前台时显式校正（fireImmediately 不重触发，见设计稿决策 7）：
-  /// 「暂时没有宠物状态」且有活动 → 结束；无活动但有后台漏掉的 pending → 创建。
+  /// 「暂时没有宠物状态」且有活动 → 结束；无活动但有后台漏掉的 pending → 创建；
+  /// 有活动且有后台换轮的 pending → end 旧卡 + create 新卡。
   func reconcileOnForeground() {
     if noPetState, currentRunRef != nil {
       runner.end()
@@ -41,13 +42,16 @@ class LiveActivityManager {
       revisionCounter = 0
       return
     }
-    if currentRunRef == nil, let p = pending {
+    if let p = pending {
       guard let runRef = p.runRef, let host = p.host,
             let sessionId = p.sessionId, let state = p.state else { pending = nil; return }
+      // 换卡：有活动则 end 旧卡
+      if currentRunRef != nil { runner.end() }
       runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state)
       currentRunRef = runRef
       revisionCounter = state.revision
       pending = nil
+      noPetState = false
     }
   }
 
@@ -65,6 +69,11 @@ class LiveActivityManager {
         pending = plan           // 后台有效状态：记住，回前台再创建
       }
     case .create:
+      // 后台换轮（决策 1）：旧卡不动，新状态存 pending，回前台再换。
+      if !isAppForeground, currentRunRef != nil {
+        pending = plan
+        return
+      }
       if currentRunRef != nil { runner.end() }
       revisionCounter = 0
       guard let runRef = plan.runRef, let host = plan.host,

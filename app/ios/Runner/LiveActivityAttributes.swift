@@ -12,7 +12,7 @@ struct LiveActivityAttributes: ActivityAttributes {
   typealias ContentState = LiveContentState
 }
 
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 final class SystemActivityRunner: ActivityRunner {
   private weak var activity: Activity<LiveActivityAttributes>?
 
@@ -20,7 +20,7 @@ final class SystemActivityRunner: ActivityRunner {
     do {
       activity = try Activity<LiveActivityAttributes>.request(
         attributes: LiveActivityAttributes(runRef: runRef, host: host, sessionId: sessionId),
-        contentState: content,
+        content: ActivityContent(state: content, staleDate: nil),
         pushType: .token,
       )
       if let activity {
@@ -37,17 +37,17 @@ final class SystemActivityRunner: ActivityRunner {
 
   func update(content: LiveContentState) {
     guard let activity else { return }
-    Task { await activity.update(using: content) }
+    Task { await activity.update(ActivityContent(state: content, staleDate: nil)) }
   }
 
   func end() {
     guard let activity else { return }
-    Task { await activity.end(using: nil, dismissalPolicy: .immediate) }
+    Task { await activity.end(nil, dismissalPolicy: .immediate) }
     self.activity = nil
   }
 }
 
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 final class LiveActivityIOS: LiveActivityManager {
   static let shared = LiveActivityIOS()
 

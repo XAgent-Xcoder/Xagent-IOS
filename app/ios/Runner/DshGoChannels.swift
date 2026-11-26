@@ -156,16 +156,16 @@ final class DshGoChannels {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications(); result(nil)
       case "openSettings": result(false)
       case "live":
-        if #available(iOS 16.1, *) {
+        if #available(iOS 16.2, *) {
           LiveActivityIOS.shared.applyLivePush(call.arguments as? [String: Any])
         }
         result(nil)
       case "liveStatus":
         var supported = false, allowed = false
-        if #available(iOS 16.1, *) { supported = true; allowed = LiveActivityIOS.shared.isActivityAuthorized }
+        if #available(iOS 16.2, *) { supported = true; allowed = LiveActivityIOS.shared.isActivityAuthorized }
         result(["native": true, "supported": supported, "allowed": allowed, "settings": true, "xiaomiFocus": false])
       case "openLiveSettings":
-        if #available(iOS 16.1, *), let url = URL(string: UIApplication.openSettingsURLString), UIApplication.shared.canOpenURL(url) {
+        if #available(iOS 16.2, *), let url = URL(string: UIApplication.openSettingsURLString), UIApplication.shared.canOpenURL(url) {
           UIApplication.shared.open(url); result(true)
         } else { result(false) }
       case "actionResult": result(nil)

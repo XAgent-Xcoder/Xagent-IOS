@@ -134,4 +134,28 @@ final class LiveActivityManagerTests: XCTestCase {
     m.applyLivePush(runningPush(), occurredAt: 1700000000000) // 回前台重推（Dart 不会重推，但这是 Manager 自己的 reconcile 兜底）
     XCTAssertEqual(runner.requests.count, 1)
   }
+
+  // 后台换轮（决策 1 违规修复）：前台跑 A 轮 → 切后台 → B 轮开始。
+  // 旧卡不动（不 end、不 create、不 update），B 轮状态存 pending；
+  // 回前台时才 end 旧卡 + create 新卡。
+  func testBackgroundNewRunKeepsOldCardAndDefersSwap() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyLivePush(runningPush(), occurredAt: 1700000000000) // A 轮，前台创建
+    XCTAssertEqual(runner.requests.count, 1)
+    // 切后台
+    m.setForeground(false)
+    // B 轮开始（新 sinceMs）
+    m.applyLivePush(runningPush(since: 1700000001000), occurredAt: 1700000001000)
+    XCTAssertEqual(runner.requests.count, 1)   // 没创建新卡
+    XCTAssertEqual(runner.ends.count, 0)       // 没结束旧卡
+    XCTAssertEqual(runner.updates.count, 0)    // 没更新旧卡
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000000000") // A 轮仍是当前
+    // 回前台：换卡（end 旧 + create 新）
+    m.setForeground(true)
+    XCTAssertEqual(runner.requests.count, 2)
+    XCTAssertEqual(runner.ends.count, 1)
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000001000")
+  }
 }
