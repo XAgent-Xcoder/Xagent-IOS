@@ -141,6 +141,8 @@ struct LiveActivityViews: View {
         }
       }
     }
+    // 撑满系统给的锁屏卡片宽度，把计时推到最右；否则内容只占左半、右侧留黑。
+    .frame(maxWidth: .infinity, alignment: .leading)
     .widgetURL(widgetURL)
     .accessibilityLabel(accessibilityLabel)
   }
