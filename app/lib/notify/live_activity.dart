@@ -128,6 +128,11 @@ LiveActivity? liveActivityOf({
   DateTime? started(PetTarget t) {
     DateTime? first;
     for (final r in runs) {
+      // A subagent is part of the round, not its own round: it shares the
+      // top-level's root but would stamp the card with its own start. Only the
+      // top-level's start is the round's identity, so a subagent's earlier start
+      // would shadow it and make the terminal push's runRef mismatch.
+      if (r.subagent) continue;
       final since = r.since;
       if (r.host != t.host || r.root != t.sessionId || since == null) continue;
       if (first == null || since.isBefore(first)) first = since;
@@ -226,10 +231,15 @@ void learnLiveTitles(Map<PetTarget, String> titles, List<PetRun> runs, {PetFocus
 /// Remembers each run's start time so the terminal push keeps the run's
 /// identity. Like [learnLiveTitles], entries are never actively removed — a
 /// finished run's start must survive the done/failed push, which arrives after
-/// the run drops off [runs]. Entries fall off only by LRU eviction, and a new
-/// round on the same target overwrites the stale start before it is read.
+/// the run drops off [runs]. Subagent runs are skipped: they share the
+/// top-level's root and would overwrite its start under the same key, so the
+/// terminal push's runRef would no longer match the running card's (Swift
+/// would discard the done as a stale run). Entries fall off only by LRU
+/// eviction, and a new round on the same target overwrites the stale start
+/// before it is read.
 void learnLiveSinces(Map<PetTarget, DateTime?> sinces, List<PetRun> runs, {int max = 32}) {
   for (final r in runs) {
+    if (r.subagent) continue;
     final since = r.since;
     if (since == null) continue;
     final key = PetTarget(r.host, r.root);

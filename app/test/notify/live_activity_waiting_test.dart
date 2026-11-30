@@ -74,6 +74,7 @@ void main() {
     );
     expect(activity, isNotNull);
     expect(activity!.kind, LiveKind.done);
+    // 必须是主对话的 _t0，不是子代理 8 点的时间
     expect(activity.toMap()['sinceMs'], _t0.millisecondsSinceEpoch); // 不再是 null/0
   });
 
@@ -114,6 +115,40 @@ void main() {
     expect(activity, isNotNull);
     expect(activity!.kind, LiveKind.done);
     expect(activity.toMap()['sinceMs'], isNull);
+  });
+
+  // 回归②：子代理跑在主对话之前（since 更早），且主对话结束、移出 runs。
+  // 若 started() 把子代理的开始时间当作该轮的标识，runRef 会用子代理的 sinceMs
+  // 重建，与卡不匹配 → Swift 判为旧轮迟到丢弃 done。必须只用主对话的开始时间。
+  test('done with a subagent still running → sinceMs is the top-level start, not the subagent start', () {
+    final activity = liveActivityOf(
+      pet: _pet(PetStateName.attention, target: a),
+      runs: [
+        PetRun(_local, 'sub', root: 'a', subagent: true, since: DateTime(2026, 11, 1, 8)), // 子代理，更早
+      ],
+      pending: [],
+      sinces: {a: _t0}, // 主对话（已在 runs 里被剪掉）记住的开始时间
+    );
+    expect(activity, isNotNull);
+    expect(activity!.kind, LiveKind.done);
+    // 必须是主对话的 _t0，不是子代理 8 点的时间
+    expect(activity.toMap()['sinceMs'], _t0.millisecondsSinceEpoch);
+  });
+
+  // 回归②：主对话仍在 runs 里、但子代理也在跑且 since 更早，started() 不得
+  // 被子代理的更早开始时间抢走该轮身份。
+  test('running with subagent earlier → sinceMs is the top-level start', () {
+    final activity = liveActivityOf(
+      pet: _pet(PetStateName.working, target: a),
+      runs: [
+        _run('s1', root: 'a'), // 主对话 _t0
+        PetRun(_local, 'sub', root: 'a', subagent: true, since: DateTime(2026, 11, 1, 8)),
+      ],
+      pending: [],
+    );
+    expect(activity, isNotNull);
+    expect(activity!.kind, LiveKind.running);
+    expect(activity.toMap()['sinceMs'], _t0.millisecondsSinceEpoch);
   });
 
   test('running → waitingKind absent, sinceMs non-null', () {
