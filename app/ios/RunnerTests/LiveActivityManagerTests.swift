@@ -333,6 +333,33 @@ final class LiveActivityManagerTests: XCTestCase {
     XCTAssertEqual(m.currentRunRef, "run-b")
   }
 
+  // 二期换轮成对验收的另一方向：手机保留 A 卡，回前台第一次看到 B 时 B 已经完成。
+  // B 的首个有效快照就是 done——这是合法的换卡（展示 B 的结果），不是迟到终态，
+  // 必须用 B 替换 A，并注册 B 的 token（Server 拿地址做延迟 end 推送）。
+  // 轮次归属：A 已见过（当前卡），B 第一次出现 → 最新轮次，建卡。
+  func testHostSnapshotFirstFrameDoneReplacesOldRun() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    var got: (String, String, String)?
+    m.onHostToken = { runRef, activityId, token in got = (runRef, activityId, token) }
+    m.setForeground(true)
+    // A 轮在跑
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 2, occurredAt: 1700000000123)
+    XCTAssertEqual(runner.requests.count, 1)
+    // B 轮：首个快照就是 done。必须 end A + create B，不能丢弃。
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-b",
+                         state: "done", revision: 1, occurredAt: 1700000009000)
+    XCTAssertEqual(runner.requests.count, 2)            // B 建了卡
+    XCTAssertEqual(runner.ends.count, 1)                // A 被 end
+    XCTAssertEqual(m.currentRunRef, "run-b")
+    // B 的 token 要注册给 Dart（Server 才能对 B 卡发延迟 end）。
+    runner.deliverToken(activityId: "system-id-b", token: "tok-b")
+    XCTAssertEqual(got?.0, "run-b")
+    XCTAssertEqual(got?.1, "system-id-b")
+    XCTAssertEqual(got?.2, "tok-b")
+  }
+
   // 二期：已有本地一期宠物卡（host|sid|sinceMs），后台收到 Host 快照，回前台要换卡。
   func testForegroundReconcileSwapsLocalCardToHostSnapshot() {
     let runner = FakeRunner()

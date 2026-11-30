@@ -32,10 +32,11 @@ class LiveActivityManager {
   var onHostToken: ((String, String, String) -> Void)?
   /// 二期：Host 卡的 revision（Host 维护，乱序保护）。
   private var hostRevision = 0
-  /// 二期：当前卡在屏幕上所显示状态的发生时间（Host 快照的 occurredAt）。
-  /// 换轮判新旧用它——Host 一轮结束才开下一轮，轮次在时间上严格先后，
-  /// 所以收到的快照 occurredAt 比当前卡更晚才是「更新的轮次」，更早则是迟到的旧轮重放。
-  private var currentOccurredAt = 0
+  /// 二期：本 App 会话内见过的 Host runRef 集合。Host 一轮结束才开下一轮，轮次严格
+  /// 先后，所以一个 runRef 第一次出现就是最新轮次；已经见过、现在又不是当前卡的
+  /// runRef，是上一轮迟到的重放，丢弃。不用 occurredAt 判跨轮新旧——迟到的旧轮终态
+  /// 其 occurredAt 可能比新轮还晚（重发/补报），时间戳挡不住；用轮次归属才挡得住。
+  private var seenRunRefs = Set<String>()
   /// 二期：后台收到但没建成的 Host 快照，回前台再建（决策 1）。
   private var pendingHostSnapshot: (host: String, sessionId: String, runRef: String, state: String, revision: Int, occurredAt: Int)?
   let runner: ActivityRunner
@@ -158,15 +159,16 @@ class LiveActivityManager {
       guard revision > hostRevision else { return }
       runner.update(content: content)
       hostRevision = revision
-      currentOccurredAt = occurredAt
       return
     }
-    // 换轮：当前卡是另一轮（或无卡）。用 occurredAt 判新旧——Host 一轮结束才开下一
-    // 轮，轮次在时间上严格先后，收到的快照 occurredAt 比当前卡更晚才是更新的轮次，
-    // 更早则是迟到的旧轮重放/重发，丢弃，不能 end 当前卡。不用 revision（每轮从 1
-    // 开始，跨轮不可比），也不用终态判断（会挡掉合法的「B 的首个有效快照就是 done」）。
-    if currentRunRef != nil, occurredAt <= currentOccurredAt { return }
-    // 换轮或首建：前台才建卡；后台存 pending。
+    // 换轮：当前卡是另一轮（或无卡）。用轮次归属判新旧——Host 一轮结束才开下一轮，
+    // 轮次在时间上严格先后。一个 runRef 第一次出现就是最新轮次，直接 end 旧卡 + create
+    // 新卡；已经见过（seenRunRefs 里）的 runRef 又回到面前，是上一轮迟到的重放/重发，
+    // 丢弃，不能 end 当前卡。不用 revision（每轮从 1 开始，跨轮不可比），也不用
+    // occurredAt（迟到的旧轮终态其 occurredAt 可能比新轮还晚，时间戳挡不住）。
+    if currentRunRef != nil, seenRunRefs.contains(runRef) { return }
+    // 换轮或首建：前台才建卡；后台存 pending。首帧即终态同样要建（展示结果，Server
+    // 的延迟 end 推送再结束它），并注册它的 token——否则 Server 拿不到这张卡的地址。
     guard isAppForeground else {
       pendingHostSnapshot = (host, sessionId, runRef, state, revision, occurredAt)
       return
@@ -185,7 +187,7 @@ class LiveActivityManager {
     }
     currentRunRef = runRef
     hostRevision = revision
-    currentOccurredAt = occurredAt
+    seenRunRefs.insert(runRef)
     pendingHostSnapshot = nil
   }
 
@@ -196,6 +198,7 @@ class LiveActivityManager {
     hostTracked = nil
     pendingHostSnapshot = nil
     hostRevision = 0
+    seenRunRefs = []
   }
 
   /// 回前台补建后台漏掉的 Host 快照（决策 1 的 Host 版）。
@@ -217,7 +220,7 @@ class LiveActivityManager {
     guard ok else { return }
     currentRunRef = snap.runRef
     hostRevision = snap.revision
-    currentOccurredAt = snap.occurredAt
+    seenRunRefs.insert(snap.runRef)
     hostTracked = (snap.host, snap.sessionId)
     pendingHostSnapshot = nil
   }

@@ -74,7 +74,7 @@ Future<LiveSnapshot> trackLiveActivity(DshClient client, String sessionId) async
 class LiveActivityTracker {
   LiveActivityTracker({
     required Future<LiveSnapshot> Function(String sessionId) fetchSnapshot,
-    required Future<LiveSnapshot> Function(DshClient client, String sessionId)? fetchWithClient,
+    Future<LiveSnapshot> Function(DshClient client, String sessionId)? fetchWithClient,
     required void Function({required String host, required String sessionId, required LiveSnapshot snapshot}) hostLive,
     required void Function() hostLiveEnd,
     required Future<void> Function(String runRef, String activityId, String token) registerToken,
