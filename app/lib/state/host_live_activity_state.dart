@@ -78,6 +78,7 @@ class HostLiveActivityController extends Notifier<void> {
           state: snapshot.state,
           revision: snapshot.revision,
           occurredAt: snapshot.occurredAt,
+          sinceMs: snapshot.sinceMs ?? 0,
         ));
       },
       hostLiveEnd: () {

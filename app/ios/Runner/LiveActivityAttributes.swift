@@ -13,6 +13,9 @@ struct LiveActivityAttributes: ActivityAttributes {
   let runRef: String
   let host: String
   let sessionId: String
+  /// 任务开始时间（Unix 毫秒，协议 §3.0 响应一次性交付，整轮不变）。
+  /// Widget 据此显示"已运行 X 分 Y 秒"。一期本地卡不传，缺省 0。
+  let sinceMs: Int
 
   /// ContentState 即纯逻辑的 LiveContentState（LiveActivityModel.swift）。
   typealias ContentState = LiveContentState

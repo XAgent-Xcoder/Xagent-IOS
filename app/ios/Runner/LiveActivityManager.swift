@@ -9,7 +9,7 @@
 protocol ActivityRunner: AnyObject {
   var onToken: ((String, String) -> Void)? { get set }
   @discardableResult
-  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) -> Bool
+  func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool
   func update(content: LiveContentState)
   func end()
 }
@@ -38,7 +38,7 @@ class LiveActivityManager {
   /// 其 occurredAt 可能比新轮还晚（重发/补报），时间戳挡不住；用轮次归属才挡得住。
   private var seenRunRefs = Set<String>()
   /// 二期：后台收到但没建成的 Host 快照，回前台再建（决策 1）。
-  private var pendingHostSnapshot: (host: String, sessionId: String, runRef: String, state: String, revision: Int, occurredAt: Int)?
+  private var pendingHostSnapshot: (host: String, sessionId: String, runRef: String, state: String, revision: Int, occurredAt: Int, sinceMs: Int)?
   let runner: ActivityRunner
 
   init(runner: ActivityRunner) {
@@ -68,7 +68,7 @@ class LiveActivityManager {
             let sessionId = p.sessionId, let state = p.state else { pending = nil; return }
       // 换卡：有活动则 end 旧卡
       if currentRunRef != nil { runner.end() }
-      guard runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state) else {
+      guard runner.request(runRef: runRef, host: host, sessionId: sessionId, sinceMs: p.sinceMs, content: state) else {
         return   // 失败：保持 pending，下一次 push 或回前台再试
       }
       currentRunRef = runRef
@@ -113,7 +113,7 @@ class LiveActivityManager {
       revisionCounter = 0
       guard let runRef = plan.runRef, let host = plan.host,
             let sessionId = plan.sessionId, let state = plan.state else { return }
-      guard runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state) else {
+      guard runner.request(runRef: runRef, host: host, sessionId: sessionId, sinceMs: plan.sinceMs, content: state) else {
         pending = plan           // 失败：记住，回前台再试
         return
       }
@@ -150,7 +150,7 @@ class LiveActivityManager {
   // 同一轮（currentRunRef == runRef）才用 revision 做乱序保护；换轮（新 runRef）
   // 直接 end 旧卡 + create 新卡，首帧 revision 从 Host 值记并重置 hostRevision。
   // 不能先比 revision 再判 runRef，否则「A 轮到 4，B 轮从 1 开始」会把 B 当旧事件丢弃。
-  func applyHostSnapshot(host: String, sessionId: String, runRef: String, state: String, revision: Int, occurredAt: Int) {
+  func applyHostSnapshot(host: String, sessionId: String, runRef: String, state: String, revision: Int, occurredAt: Int, sinceMs: Int = 0) {
     hostTracked = (host, sessionId)
     let content = LiveContentState(state: state, revision: revision, occurredAt: occurredAt)
     if currentRunRef == runRef {
@@ -170,7 +170,7 @@ class LiveActivityManager {
     // 换轮或首建：前台才建卡；后台存 pending。首帧即终态同样要建（展示结果，Server
     // 的延迟 end 推送再结束它），并注册它的 token——否则 Server 拿不到这张卡的地址。
     guard isAppForeground else {
-      pendingHostSnapshot = (host, sessionId, runRef, state, revision, occurredAt)
+      pendingHostSnapshot = (host, sessionId, runRef, state, revision, occurredAt, sinceMs)
       return
     }
     if currentRunRef != nil { runner.end() }
@@ -180,9 +180,9 @@ class LiveActivityManager {
     runner.onToken = { [weak self] activityId, token in
       self?.onHostToken?(runRef, activityId, token)
     }
-    let ok = runner.request(runRef: runRef, host: host, sessionId: sessionId, content: content)
+    let ok = runner.request(runRef: runRef, host: host, sessionId: sessionId, sinceMs: sinceMs, content: content)
     guard ok else {
-      pendingHostSnapshot = (host, sessionId, runRef, state, revision, occurredAt)
+      pendingHostSnapshot = (host, sessionId, runRef, state, revision, occurredAt, sinceMs)
       return
     }
     currentRunRef = runRef
@@ -216,7 +216,7 @@ class LiveActivityManager {
     runner.onToken = { [weak self] activityId, token in
       self?.onHostToken?(snap.runRef, activityId, token)
     }
-    let ok = runner.request(runRef: snap.runRef, host: snap.host, sessionId: snap.sessionId, content: content)
+    let ok = runner.request(runRef: snap.runRef, host: snap.host, sessionId: snap.sessionId, sinceMs: snap.sinceMs, content: content)
     guard ok else { return }
     currentRunRef = snap.runRef
     hostRevision = snap.revision

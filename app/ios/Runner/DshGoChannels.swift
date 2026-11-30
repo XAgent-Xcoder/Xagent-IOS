@@ -194,10 +194,11 @@ final class DshGoChannels {
           let a = call.arguments as? [String: Any]
           if let host = a?["host"] as? String, let sid = a?["sessionId"] as? String,
              let runRef = a?["runRef"] as? String, let state = a?["state"] as? String,
-             let revision = a?["revision"] as? Int, let occurredAt = a?["occurredAt"] as? Int {
+             let revision = a?["revision"] as? Int, let occurredAt = a?["occurredAt"] as? Int,
+             let sinceMs = a?["sinceMs"] as? Int {
             LiveActivityIOS.shared.applyHostSnapshot(
               host: host, sessionId: sid, runRef: runRef,
-              state: state, revision: revision, occurredAt: occurredAt)
+              state: state, revision: revision, occurredAt: occurredAt, sinceMs: sinceMs)
           }
         }
         result(nil)

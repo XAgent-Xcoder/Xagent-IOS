@@ -3,7 +3,7 @@ import XCTest
 
 /// 记录调用的假 ActivityRunner，供 Manager 测试断言。
 final class FakeRunner: ActivityRunner {
-  var requests: [(runRef: String, host: String, sessionId: String)] = []
+  var requests: [(runRef: String, host: String, sessionId: String, sinceMs: Int)] = []
   var updates: [LiveContentState] = []
   var ends: [Int] = []
   /// request 是否返回「建成」；默认成功。测试建卡失败恢复时置 false。
@@ -18,8 +18,8 @@ final class FakeRunner: ActivityRunner {
   /// 测试用：触发当前 capturedOnToken，模拟系统异步交付 push token。
   func deliverToken(activityId: String, token: String) { capturedOnToken?(activityId, token) }
 
-  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) -> Bool {
-    requests.append((runRef, host, sessionId))
+  func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool {
+    requests.append((runRef, host, sessionId, sinceMs))
     return requestSuccess
   }
   func update(content: LiveContentState) { updates.append(content) }

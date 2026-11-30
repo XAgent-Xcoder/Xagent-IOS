@@ -17,6 +17,8 @@ struct LiveActivityPlan: Equatable {
   var host: String?
   var sessionId: String?
   var state: LiveContentState?
+  /// 任务开始时间（Unix 毫秒），建卡时放进 ActivityAttributes，Widget 据此显示计时。
+  var sinceMs: Int = 0
 }
 
 /// Dart kind → 线上 state。waiting 按 waitingKind 区分审批/问答，缺省审批；
@@ -87,15 +89,15 @@ func planLiveActivity(
   if currentRunRef == nil {
     let first = state(1)
     return isAppForeground
-      ? LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: first)
-      : LiveActivityPlan(decision: .none, runRef: runRef, host: host, sessionId: sessionId, state: first)
+      ? LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: first, sinceMs: sinceMs)
+      : LiveActivityPlan(decision: .none, runRef: runRef, host: host, sessionId: sessionId, state: first, sinceMs: sinceMs)
   }
   if currentRunRef == runRef {
     // 同一轮（含 done/failed）：更新原卡
-    return LiveActivityPlan(decision: .update, runRef: runRef, host: host, sessionId: sessionId, state: state(nextRevision))
+    return LiveActivityPlan(decision: .update, runRef: runRef, host: host, sessionId: sessionId, state: state(nextRevision), sinceMs: sinceMs)
   }
   // runRef 不同：终态事件 = 旧轮迟到，丢弃；非终态 = 新一轮，创建（首帧 revision = 1）
   return isTerminal(kind)
     ? LiveActivityPlan(decision: .discard)
-    : LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: state(1))
+    : LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: state(1), sinceMs: sinceMs)
 }

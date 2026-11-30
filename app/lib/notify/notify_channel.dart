@@ -316,6 +316,7 @@ class NotifyChannel {
     required String state,
     required int revision,
     required int occurredAt,
+    required int sinceMs,
   }) => _call('hostLive', {
     'host': host,
     'sessionId': sessionId,
@@ -323,6 +324,7 @@ class NotifyChannel {
     'state': state,
     'revision': revision,
     'occurredAt': occurredAt,
+    'sinceMs': sinceMs,
   });
 
   /// 二期：Host 跟踪结束（终态或切走）。Swift 清 hostTracked，恢复本地推送；
