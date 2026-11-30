@@ -37,9 +37,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1B2C3D4E5F6071800A9BCDE /* DshGoChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6071900A9BCDE /* DshGoChannels.swift */; };
-		C4A5B6C7D8E9F0A1B2C3D4E6 /* VoIPKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A5B6C7D8E9F0A1B2C3D4E5 /* VoIPKeepAlive.swift */; };
 		F1A2B3C4D5E6F7080B /* SystemActivityRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7080C /* SystemActivityRunner.swift */; };
-		88AB00010000000000000013 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */; };
 		F1A2B3C4D5E6F7080F /* ContentStateFixture.json in Resources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70810 /* ContentStateFixture.json */; };
 /* End PBXBuildFile section */
 
@@ -102,7 +100,6 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1B2C3D4E5F6071900A9BCDE /* DshGoChannels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DshGoChannels.swift; sourceTree = "<group>"; };
-		C4A5B6C7D8E9F0A1B2C3D4E5 /* VoIPKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoIPKeepAlive.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F70800A2B3C4 /* LiveActivityModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityModel.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F70803A2B3C4 /* LiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityAttributes.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F70806A2B3C4 /* LiveActivityModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityModelTests.swift; sourceTree = "<group>"; };
@@ -193,7 +190,6 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				A1B2C3D4E5F6071900A9BCDE /* DshGoChannels.swift */,
-				C4A5B6C7D8E9F0A1B2C3D4E5 /* VoIPKeepAlive.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				F1A2B3C4D5E6F70800A2B3C4 /* LiveActivityModel.swift */,
 				F1A2B3C4D5E6F70803A2B3C4 /* LiveActivityAttributes.swift */,
@@ -381,8 +377,8 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				F1A2B3C4D5E6F70804A2B3C4 /* LiveActivityModel.swift in Sources */,
 				F1A2B3C4D5E6F70805A2B3C4 /* LiveActivityModelTests.swift in Sources */,
+				F1A2B3C4D5E6F70807A2B3C4 /* LiveActivityManager.swift in Sources */,
 				F1A2B3C4D5E6F70809A2B3C4 /* LiveActivityManagerTests.swift in Sources */,
-				88AB00010000000000000013 /* LiveActivityManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -404,7 +400,6 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				A1B2C3D4E5F6071800A9BCDE /* DshGoChannels.swift in Sources */,
-				C4A5B6C7D8E9F0A1B2C3D4E6 /* VoIPKeepAlive.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				F1A2B3C4D5E6F70801A2B3C4 /* LiveActivityModel.swift in Sources */,
