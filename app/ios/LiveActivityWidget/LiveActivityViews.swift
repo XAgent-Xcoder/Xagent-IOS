@@ -144,9 +144,9 @@ struct LiveActivityViews: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .widgetURL(widgetURL)
     .accessibilityLabel(accessibilityLabel)
   }
