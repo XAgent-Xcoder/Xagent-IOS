@@ -55,8 +55,9 @@ void main() {
     expect(live.chip, '干活中');
     expect(live.publicText, 'DSH 正在干活');
     expect(live.mood, PetStateName.working);
-    // The subagent started first: the conversation has been at it since then.
-    expect(live.since, _t0.add(const Duration(seconds: 2)));
+    // The subagent started earlier, but it is part of the round, not its own:
+    // the round's identity is the top-level conversation's start (5s).
+    expect(live.since, _t0.add(const Duration(seconds: 5)));
     expect(live.target, a);
   });
 
@@ -164,6 +165,20 @@ void main() {
     expect(titles.length, 32);
     expect(titles.containsKey(a), isFalse);
     expect(titles[const PetTarget(_local, 's39')], 'S39');
+  });
+
+  // 回归：learnLiveSinces 从空 Map 起步，主任务和子代理同根同时跑（子代理 since
+  // 更早），随后主任务移出 runs、只剩子代理。键与主对话相同，子代理被跳过，若它
+  // 写入会覆盖主对话时间；保留下来的必须是主任务的开始时间（5 秒），不是子代理
+  // 的 2 秒。learnLiveSinces 不主动删除，主任务移出 runs 后其记录仍在。
+  test('learnLiveSinces keeps the top-level start after the run leaves runs', () {
+    final sinces = <PetTarget, DateTime?>{};
+    learnLiveSinces(sinces, [_run('a', at: 5), _run('sub', root: 'a', subagent: true, at: 2)]);
+    expect(sinces[const PetTarget(_local, 'a')], _t0.add(const Duration(seconds: 5)));
+    // The main task is pruned out of runs; only the subagent remains. The retained
+    // start is still the top-level's 5s — the subagent never overwrites it.
+    learnLiveSinces(sinces, [_run('sub', root: 'a', subagent: true, at: 2)]);
+    expect(sinces[const PetTarget(_local, 'a')], _t0.add(const Duration(seconds: 5)));
   });
 
   test('the push carries the pet and the conversation the way native reads it', () {

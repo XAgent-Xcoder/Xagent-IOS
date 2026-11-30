@@ -14,8 +14,8 @@ final _t0 = DateTime(2026, 11, 1, 9);
 PetRun _run(String id, {String? root}) =>
     PetRun(_local, id, root: root, since: _t0);
 
-PetState _pet(PetStateName state, {PetTarget? target}) =>
-    PetState(state: state, target: target, packId: 'deepy');
+PetState _pet(PetStateName state, {PetTarget? target, bool foreground = false}) =>
+    PetState(state: state, target: target, foreground: foreground, packId: 'deepy');
 
 PetPending _pending(bool question, {PetTarget? target}) => PetPending(
   host: target?.host ?? _local,
