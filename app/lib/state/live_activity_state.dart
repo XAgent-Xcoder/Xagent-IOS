@@ -15,12 +15,18 @@ export '../notify/live_activity.dart';
 /// Titles seen running or focused, so a finished conversation keeps its name.
 final _liveTitlesProvider = Provider<Map<PetTarget, String>>((ref) => <PetTarget, String>{});
 
+/// Start times seen running, so a finished conversation keeps its run's
+/// identity (its sinceMs) once the run drops off the runs list.
+final _liveSincesProvider = Provider<Map<PetTarget, DateTime?>>((ref) => <PetTarget, DateTime?>{});
+
 /// What the live activity shows now; null: nothing. Reads the pet's own
 /// signals, so it sees exactly what the pet sees.
 final liveActivityProvider = Provider<LiveActivity?>((ref) {
   final signals = ref.watch(petSignalsProvider);
   final titles = ref.watch(_liveTitlesProvider);
+  final sinces = ref.watch(_liveSincesProvider);
   learnLiveTitles(titles, signals.runs, focus: signals.focus);
+  learnLiveSinces(sinces, signals.runs);
   final prefs = ref.watch(notifyPrefsProvider);
   return liveActivityOf(
     pet: ref.watch(petStateProvider),
@@ -28,6 +34,7 @@ final liveActivityProvider = Provider<LiveActivity?>((ref) {
     pending: signals.pending,
     focus: signals.focus,
     titles: titles,
+    sinces: sinces,
     showDone: prefs.done,
     showFailed: prefs.failed,
   );

@@ -157,7 +157,10 @@ final class DshGoChannels {
       case "openSettings": result(false)
       case "live":
         if #available(iOS 16.2, *) {
-          LiveActivityIOS.shared.applyLivePush(call.arguments as? [String: Any])
+          // 本地状态的 occurredAt 必须是真实毫秒时间戳（不是 0）：Widget 文案与
+          // 二期 Host 快照判新旧都依赖它。
+          let occurredAt = Int(Date().timeIntervalSince1970 * 1000)
+          LiveActivityIOS.shared.applyLivePush(call.arguments as? [String: Any], occurredAt: occurredAt)
         }
         result(nil)
       case "liveStatus":

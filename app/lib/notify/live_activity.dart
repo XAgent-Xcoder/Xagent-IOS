@@ -103,14 +103,19 @@ class LiveActivity {
 /// What the live activity shows for [pet] (the global pet state); null: nothing.
 ///
 /// [titles] holds the titles of conversations seen running (unmasked), so a
-/// finished one keeps its name for its moment. [showDone] / [showFailed]
-/// follow the 「一轮完成」 / 「出错或被停下」 notification switches.
+/// finished one keeps its name for its moment. [sinces] holds the start times
+/// of conversations seen running, so a finished one keeps its run's identity
+/// (its sinceMs) once the run drops off [runs] — the done/failed push arrives
+/// after the run is pruned, and without the remembered start the Swift side
+/// would rebuild a runRef that no longer matches the running card.
+/// [showDone] / [showFailed] follow the 「一轮完成」 / 「出错或被停下」 switches.
 LiveActivity? liveActivityOf({
   required PetState pet,
   required List<PetRun> runs,
   required List<PetPending> pending,
   PetFocus? focus,
   Map<PetTarget, String> titles = const {},
+  Map<PetTarget, DateTime?> sinces = const {},
   bool showDone = true,
   bool showFailed = true,
 }) {
@@ -127,7 +132,10 @@ LiveActivity? liveActivityOf({
       if (r.host != t.host || r.root != t.sessionId || since == null) continue;
       if (first == null || since.isBefore(first)) first = since;
     }
-    return first;
+    // The run is gone from [runs] (done/failed): fall back to the start it was
+    // last seen running with. A new round would have pruned the attention flash
+    // already, so a remembered start here is the run that just ended.
+    return first ?? sinces[t];
   }
 
   // Its own title while it runs, else the one it last had.
@@ -212,5 +220,23 @@ void learnLiveTitles(Map<PetTarget, String> titles, List<PetRun> runs, {PetFocus
   }
   while (titles.length > max) {
     titles.remove(titles.keys.first);
+  }
+}
+
+/// Remembers each run's start time so the terminal push keeps the run's
+/// identity. Like [learnLiveTitles], entries are never actively removed — a
+/// finished run's start must survive the done/failed push, which arrives after
+/// the run drops off [runs]. Entries fall off only by LRU eviction, and a new
+/// round on the same target overwrites the stale start before it is read.
+void learnLiveSinces(Map<PetTarget, DateTime?> sinces, List<PetRun> runs, {int max = 32}) {
+  for (final r in runs) {
+    final since = r.since;
+    if (since == null) continue;
+    final key = PetTarget(r.host, r.root);
+    sinces.remove(key);
+    sinces[key] = since;
+  }
+  while (sinces.length > max) {
+    sinces.remove(sinces.keys.first);
   }
 }

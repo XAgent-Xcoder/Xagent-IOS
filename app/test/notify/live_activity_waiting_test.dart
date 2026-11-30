@@ -9,7 +9,7 @@ import 'package:xagent/state/hosts_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _local = HostRef.local;
-const _t0 = DateTime(2026, 11, 1, 9);
+final _t0 = DateTime(2026, 11, 1, 9);
 
 PetRun _run(String id, {String? root}) =>
     PetRun(_local, id, root: root, since: _t0);
@@ -18,9 +18,10 @@ PetState _pet(PetStateName state, {PetTarget? target}) =>
     PetState(state: state, target: target, packId: 'deepy');
 
 PetPending _pending(bool question, {PetTarget? target}) => PetPending(
+  host: target?.host ?? _local,
+  sessionId: target?.sessionId ?? 'a',
   key: 'evt-1',
   question: question,
-  target: target,
 );
 
 void main() {
@@ -61,6 +62,21 @@ void main() {
     expect(activity.toMap()['sinceMs'], isNotNull);
   });
 
+  // 回归①：覆盖实际生成终态的路径。A 轮已从 runs 移出（done 推送在 run 被
+  // 剪掉之后才到），started 不再能直接从 runs 里找到它——靠记住的开始时间
+  // （sinces）兜底，sinceMs 仍保留，Swift 才能重建出与卡匹配的 runRef。
+  test('done after run pruned → sinceMs from remembered sinces, not null', () {
+    final activity = liveActivityOf(
+      pet: _pet(PetStateName.attention, target: a),
+      runs: [],                       // A 轮已移出 runs
+      pending: [],
+      sinces: {a: _t0},               // 跑过时的开始时间被记住
+    );
+    expect(activity, isNotNull);
+    expect(activity!.kind, LiveKind.done);
+    expect(activity.toMap()['sinceMs'], _t0.millisecondsSinceEpoch); // 不再是 null/0
+  });
+
   test('failed → sinceMs non-null (改动②)', () {
     final activity = liveActivityOf(
       pet: _pet(PetStateName.error, target: a),
@@ -70,6 +86,34 @@ void main() {
     expect(activity, isNotNull);
     expect(activity!.kind, LiveKind.failed);
     expect(activity.toMap()['sinceMs'], isNotNull);
+  });
+
+  // 回归①（失败版）：A 轮失败、移出 runs，靠记住的开始时间兜底。
+  test('failed after run pruned → sinceMs from remembered sinces', () {
+    final activity = liveActivityOf(
+      pet: _pet(PetStateName.error, target: a),
+      runs: [],
+      pending: [],
+      sinces: {a: _t0},
+    );
+    expect(activity, isNotNull);
+    expect(activity!.kind, LiveKind.failed);
+    expect(activity.toMap()['sinceMs'], _t0.millisecondsSinceEpoch);
+  });
+
+  // 无法确认归属（既不在 runs 也没记住的开始时间）时，sinceMs 缺失。
+  // Swift 按 0 重建 runRef，与当前活动对不上 → 判为旧轮迟到丢弃，原卡不动。
+  // 这是「确实无法确认归属」的预期行为：不误结束新轮。
+  test('done with no identity → sinceMs absent (unattributable terminal)', () {
+    final activity = liveActivityOf(
+      pet: _pet(PetStateName.attention, target: a),
+      runs: [],
+      pending: [],
+      sinces: {},
+    );
+    expect(activity, isNotNull);
+    expect(activity!.kind, LiveKind.done);
+    expect(activity.toMap()['sinceMs'], isNull);
   });
 
   test('running → waitingKind absent, sinceMs non-null', () {

@@ -3,9 +3,11 @@
 // 里；本文件只含协议、管理器状态机，供 SPM 包测试。
 
 /// 抽象 ActivityKit 调用以便测试。request 传三个字段而非 ActivityAttributes，
-/// 使本文件不依赖 iOS-only 类型。
+/// 使本文件不依赖 iOS-only 类型。request 返回本次是否真正建成（失败时 Manager
+/// 不记 currentRunRef，后续状态或回前台可重试）。
 protocol ActivityRunner: AnyObject {
-  func request(runRef: String, host: String, sessionId: String, content: LiveContentState)
+  @discardableResult
+  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) -> Bool
   func update(content: LiveContentState)
   func end()
 }
@@ -34,6 +36,7 @@ class LiveActivityManager {
   /// App 回前台时显式校正（fireImmediately 不重触发，见设计稿决策 7）：
   /// 「暂时没有宠物状态」且有活动 → 结束；无活动但有后台漏掉的 pending → 创建；
   /// 有活动且有后台换轮的 pending → end 旧卡 + create 新卡。
+  /// pending 的 runRef 恒异于 currentRunRef（只在换轮/无活动时暂存），无需同轮分支。
   func reconcileOnForeground() {
     if noPetState, currentRunRef != nil {
       runner.end()
@@ -47,7 +50,9 @@ class LiveActivityManager {
             let sessionId = p.sessionId, let state = p.state else { pending = nil; return }
       // 换卡：有活动则 end 旧卡
       if currentRunRef != nil { runner.end() }
-      runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state)
+      guard runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state) else {
+        return   // 失败：保持 pending，下一次 push 或回前台再试
+      }
       currentRunRef = runRef
       revisionCounter = state.revision
       pending = nil
@@ -74,15 +79,21 @@ class LiveActivityManager {
         pending = plan
         return
       }
+      // 建卡失败后的重试：前台收到同一有效状态但没卡（request 曾失败），
+      // 重新走 create。
       if currentRunRef != nil { runner.end() }
       revisionCounter = 0
       guard let runRef = plan.runRef, let host = plan.host,
             let sessionId = plan.sessionId, let state = plan.state else { return }
-      runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state)
+      guard runner.request(runRef: runRef, host: host, sessionId: sessionId, content: state) else {
+        pending = plan           // 失败：记住，回前台再试
+        return
+      }
       currentRunRef = runRef
       noPetState = false
       pending = nil
     case .update:
+      // 同一轮（planLiveActivity 保证 currentRunRef == runRef，非 nil）。
       guard let state = plan.state else { return }
       runner.update(content: state)
       noPetState = false

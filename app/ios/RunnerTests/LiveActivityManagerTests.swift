@@ -6,9 +6,12 @@ final class FakeRunner: ActivityRunner {
   var requests: [(runRef: String, host: String, sessionId: String)] = []
   var updates: [LiveContentState] = []
   var ends: [Int] = []
+  /// request 是否返回「建成」；默认成功。测试建卡失败恢复时置 false。
+  var requestSuccess = true
 
-  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) {
+  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) -> Bool {
     requests.append((runRef, host, sessionId))
+    return requestSuccess
   }
   func update(content: LiveContentState) { updates.append(content) }
   func end() { ends.append(1) }
@@ -46,7 +49,45 @@ final class LiveActivityManagerTests: XCTestCase {
     XCTAssertEqual(runner.requests.count, 1)            // 只创建过一次
     XCTAssertEqual(runner.updates.count, 1)             // done 是更新
     XCTAssertEqual(runner.updates[0].state, "done")
-    XCTAssertEqual(runner.updates[0].revision, 2)       // revision 递增
+    XCTAssertEqual(runner.updates[0].revision, 2)       // 同轮第 2 个事件 → revision 2
+  }
+
+  // 回归：从 runs 移除 A 后产生的 done（Dart 现在带着该轮原 sinceMs 推下来），
+  // 原卡必须收到 done 更新，而不是被判成旧轮丢弃。
+  // 覆盖实际生成终态的路径：push 带 sinceMs，不是手动补回缺失字段。
+  func testDoneAfterRunPrunedStillUpdatesOriginalCard() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyLivePush(runningPush(since: 1700000000000), occurredAt: 1700000000000)
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000000000")
+    // A 轮移出 runs 列表后，Dart 推 done——仍携带该轮原 sinceMs（不再丢成 0）。
+    m.applyLivePush(["enabled": true,
+                     "activity": ["kind": "done", "host": "relay:abc", "sessionId": "s1", "sinceMs": 1700000000000]],
+                    occurredAt: 1700000002000)
+    XCTAssertEqual(runner.updates.count, 1)             // 原卡收到 done
+    XCTAssertEqual(runner.updates[0].state, "done")
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000000000") // 仍是这一轮
+  }
+
+  // 回归：同一会话 B 轮已开始，再收到 A 轮迟到的 done，B 卡必须继续显示运行中。
+  // 「B 仍显示运行中」= B 的 runRef 仍是当前、且没有 done 状态的 update 落到 B 卡上。
+  func testStaleDoneOfOlderRunKeepsNewerRunRunning() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    // A 轮
+    m.applyLivePush(runningPush(since: 1700000000000), occurredAt: 1700000000000)
+    // B 轮（新 sinceMs）——结束 A，创建 B
+    m.applyLivePush(runningPush(since: 1700000001000), occurredAt: 1700000001000)
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000001000")
+    // A 轮迟到的 done（旧 sinceMs）——必须丢弃，B 卡不动
+    m.applyLivePush(["enabled": true,
+                     "activity": ["kind": "done", "host": "relay:abc", "sessionId": "s1", "sinceMs": 1700000000000]],
+                    occurredAt: 1700000003000)
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000001000") // B 仍是当前
+    XCTAssertEqual(runner.updates.count, 0)      // 没有 done 的 update 落到 B 卡
+    XCTAssertEqual(runner.requests.count, 2)     // 只创建过 A 和 B
   }
 
   // A 轮迟到的 done 不能更新或结束 B 轮卡（Review Focus 第二条）
@@ -67,7 +108,7 @@ final class LiveActivityManagerTests: XCTestCase {
     XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000001000") // B 轮仍在
   }
 
-  // 新一轮 running（不同 sinceMs）：结束旧卡 + 创建新卡
+  // 新一轮 running（不同 sinceMs）：结束旧卡 + 创建新卡，新轮首帧 revision 重新 = 1
   func testNewRunReplacesOld() {
     let runner = FakeRunner()
     let m = LiveActivityManager(runner: runner)
@@ -77,6 +118,38 @@ final class LiveActivityManagerTests: XCTestCase {
     XCTAssertEqual(runner.requests.count, 2)             // 两轮各创建一次
     XCTAssertEqual(runner.ends.count, 1)                 // 第一轮被 end
     XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000001000")
+  }
+
+  // 建卡失败后：Manager 不记 currentRunRef（request 返回 false），回前台重试成功。
+  func testRequestFailureDoesNotRecordThenRetriesOnForeground() {
+    let runner = FakeRunner()
+    runner.requestSuccess = false                        // 首次 request 失败
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyLivePush(runningPush(), occurredAt: 1700000000000)
+    XCTAssertNil(m.currentRunRef)                       // 没建成，不记
+    XCTAssertEqual(runner.requests.count, 1)
+    // 回前台（reconcile）时重试
+    runner.requestSuccess = true
+    m.setForeground(false)
+    m.setForeground(true)
+    XCTAssertEqual(runner.requests.count, 2)            // 重试了一次
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000000000")
+  }
+
+  // 建卡失败后前台再收到同一状态：直接走 create 重试（不需要回前台）。
+  func testRequestFailureThenSameStateRecreates() {
+    let runner = FakeRunner()
+    runner.requestSuccess = false
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyLivePush(runningPush(), occurredAt: 1700000000000)
+    XCTAssertNil(m.currentRunRef)
+    // 下一次同一有效状态（Dart 在状态变化时重推），request 恢复成功
+    runner.requestSuccess = true
+    m.applyLivePush(runningPush(), occurredAt: 1700000000500)
+    XCTAssertEqual(runner.requests.count, 2)
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000000000")
   }
 
   // enabled=false 且有活动：end，清空 runRef

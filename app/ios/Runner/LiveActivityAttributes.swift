@@ -16,7 +16,7 @@ struct LiveActivityAttributes: ActivityAttributes {
 final class SystemActivityRunner: ActivityRunner {
   private weak var activity: Activity<LiveActivityAttributes>?
 
-  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) {
+  func request(runRef: String, host: String, sessionId: String, content: LiveContentState) -> Bool {
     do {
       activity = try Activity<LiveActivityAttributes>.request(
         attributes: LiveActivityAttributes(runRef: runRef, host: host, sessionId: sessionId),
@@ -30,8 +30,10 @@ final class SystemActivityRunner: ActivityRunner {
           }
         }
       }
+      return true
     } catch {
       debugPrint("LiveActivity request failed: \(error)")
+      return false
     }
   }
 
@@ -57,6 +59,12 @@ final class LiveActivityIOS: LiveActivityManager {
 
   override init(runner: ActivityRunner = SystemActivityRunner()) {
     super.init(runner: runner)
+    // 先读当下的前台状态，再监听后续变化（决策 3）。单例可能在 App 已激活后才
+    // 初始化；此时 isAppForeground 默认 false 会让第一条前台事件被当后台暂存，
+    // 卡片要等下一次前后台切换才出现。按 applicationState 校正一次。
+    if UIApplication.shared.applicationState == .active {
+      setForeground(true)
+    }
     NotificationCenter.default.addObserver(
       self, selector: #selector(didBecomeActive),
       name: UIApplication.didBecomeActiveNotification, object: nil)

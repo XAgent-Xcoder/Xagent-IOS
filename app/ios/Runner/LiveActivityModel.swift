@@ -76,23 +76,26 @@ func planLiveActivity(
   }
   let sinceMs = (activity["sinceMs"] as? Int) ?? 0
   let runRef = makeRunRef(host: host, sessionId: sessionId, sinceMs: sinceMs)
-  let state = LiveContentState(
-    state: mapState(kind: activity["kind"] as? String ?? "", waitingKind: activity["waitingKind"] as? String),
-    revision: nextRevision,
-    occurredAt: occurredAt,
-  )
+  let kind = mapState(kind: activity["kind"] as? String ?? "", waitingKind: activity["waitingKind"] as? String)
+
+  // 每轮首帧 revision = 1，新轮重新从 1 开始（决策：本地不依赖计数判新旧）。
+  // 同轮后续更新用 nextRevision 依次递增。
+  func state(_ revision: Int) -> LiveContentState {
+    LiveContentState(state: kind, revision: revision, occurredAt: occurredAt)
+  }
 
   if currentRunRef == nil {
+    let first = state(1)
     return isAppForeground
-      ? LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: state)
-      : LiveActivityPlan(decision: .none, runRef: runRef, host: host, sessionId: sessionId, state: state)
+      ? LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: first)
+      : LiveActivityPlan(decision: .none, runRef: runRef, host: host, sessionId: sessionId, state: first)
   }
   if currentRunRef == runRef {
     // 同一轮（含 done/failed）：更新原卡
-    return LiveActivityPlan(decision: .update, runRef: runRef, host: host, sessionId: sessionId, state: state)
+    return LiveActivityPlan(decision: .update, runRef: runRef, host: host, sessionId: sessionId, state: state(nextRevision))
   }
-  // runRef 不同：终态事件 = 旧轮迟到，丢弃；非终态 = 新一轮，创建
-  return isTerminal(state.state)
+  // runRef 不同：终态事件 = 旧轮迟到，丢弃；非终态 = 新一轮，创建（首帧 revision = 1）
+  return isTerminal(kind)
     ? LiveActivityPlan(decision: .discard)
-    : LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: state)
+    : LiveActivityPlan(decision: .create, runRef: runRef, host: host, sessionId: sessionId, state: state(1))
 }
