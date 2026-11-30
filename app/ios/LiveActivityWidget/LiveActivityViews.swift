@@ -117,7 +117,6 @@ struct LiveActivityViews: View {
 
   // 锁屏卡片：深色卡面。首行青色 X 和白色 Xagent；第二行彩色状态图案和更大的白色状态文字。
   // 任务来源缺失时首行只展示 Xagent（界面省略内部标识）。计时在 sinceMs 有效且未终态时显示。
-  // 两行 HStack 各自撑满卡片宽度（VStack 不会横向拉伸子视图），第二行用 Spacer 把计时推到最右。
   var lockScreen: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 6) {
@@ -134,17 +133,20 @@ struct LiveActivityViews: View {
         Text(label)
           .font(.system(size: 21, weight: .semibold))
           .foregroundStyle(.white)
-        Spacer(minLength: 8)
         if attributes.sinceMs > 0, !isTerminal {
           Text(Date(timeIntervalSince1970: TimeInterval(attributes.sinceMs) / 1000), style: .timer)
             .font(.system(size: 13))
             .foregroundStyle(.secondary)
             .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
     .widgetURL(widgetURL)
     .accessibilityLabel(accessibilityLabel)
   }
