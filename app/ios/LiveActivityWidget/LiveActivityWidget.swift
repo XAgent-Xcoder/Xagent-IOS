@@ -20,12 +20,25 @@ struct XagentLiveActivityWidget: Widget {
       return DynamicIsland {
         DynamicIslandExpandedRegion(.trailing) { views.expanded }
       } compactLeading: {
-        Circle().fill(.gray).frame(width: 6)
+        XagentMark(size: 14)
       } compactTrailing: {
         views.compact
       } minimal: {
-        views.compact
+        // 最小岛：首选单个清晰的青色 X。系统给活动的空间恢复后，再完整展示状态。
+        XagentMark(size: 18).widgetURL(views.widgetURL)
       }
     }
+  }
+}
+
+/// 品牌标志：双色折带 X，原色保留青色，透明底让岛面直接透出。
+private struct XagentMark: View {
+  var size: CGFloat
+  var body: some View {
+    Image("XAgentMark")
+      .renderingMode(.original)
+      .resizable()
+      .scaledToFit()
+      .frame(height: size)
   }
 }

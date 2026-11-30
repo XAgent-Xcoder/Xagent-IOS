@@ -17,6 +17,7 @@
 		88AB00010000000000000011 /* LiveActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000002 /* LiveActivityViews.swift */; };
 		88AB00010000000000000012 /* LiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70803A2B3C4 /* LiveActivityAttributes.swift */; };
 		88AB00010000000000000014 /* LiveActivityWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000004 /* LiveActivityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeaders, ); }; };
+		88AB00010000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000016 /* Assets.xcassets */; };
 		88AB00010000000000000020 /* Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000003 /* Info.plist */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -91,6 +92,7 @@
 		88AB00010000000000000001 /* LiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityWidget.swift; sourceTree = "<group>"; };
 		88AB00010000000000000002 /* LiveActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityViews.swift; sourceTree = "<group>"; };
 		88AB00010000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		88AB00010000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		88AB00010000000000000004 /* LiveActivityWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
@@ -141,6 +143,7 @@
 				88AB00010000000000000001 /* LiveActivityWidget.swift */,
 				88AB00010000000000000002 /* LiveActivityViews.swift */,
 				88AB00010000000000000003 /* Info.plist */,
+			88AB00010000000000000016 /* Assets.xcassets */,
 			);
 			path = LiveActivityWidget;
 			sourceTree = "<group>";
@@ -319,6 +322,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				88AB00010000000000000013 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
