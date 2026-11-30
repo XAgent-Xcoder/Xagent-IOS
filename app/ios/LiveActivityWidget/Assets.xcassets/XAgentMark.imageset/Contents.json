@@ -5,17 +5,9 @@
   },
   "images": [
     {
-      "filename": "mark-color.pdf",
+      "filename": "XAgentMark.png",
       "idiom": "universal",
       "scale": "1x"
-    },
-    {
-      "idiom": "universal",
-      "scale": "2x"
-    },
-    {
-      "idiom": "universal",
-      "scale": "3x"
     }
   ]
 }
