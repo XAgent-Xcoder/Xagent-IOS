@@ -28,6 +28,7 @@ import '../../pets/pet_sheets.dart';
 import '../../pets/pet_signals.dart';
 import '../../pets/pet_state.dart';
 import '../../state/chat_state.dart';
+import '../../state/host_live_activity_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/ui_mode_state.dart';
@@ -172,6 +173,8 @@ class _PetStageState extends ConsumerState<PetStage> {
   Widget build(BuildContext context) {
     // The overlay outside the app hears every state while the chat lives.
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
+    // 二期：打开/运行 managed 会话时，前台跟踪 Host Live Activity 卡。
+    ref.listen<void>(hostLiveActivityBridgeProvider, (_, _) {});
     return PetPerchScope(
       registry: _registry,
       child: Listener(

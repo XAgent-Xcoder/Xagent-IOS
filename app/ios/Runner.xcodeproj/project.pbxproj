@@ -37,7 +37,9 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1B2C3D4E5F6071800A9BCDE /* DshGoChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6071900A9BCDE /* DshGoChannels.swift */; };
 		C4A5B6C7D8E9F0A1B2C3D4E6 /* VoIPKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A5B6C7D8E9F0A1B2C3D4E5 /* VoIPKeepAlive.swift */; };
+		F1A2B3C4D5E6F7080B /* SystemActivityRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7080C /* SystemActivityRunner.swift */; };
 		88AB00010000000000000013 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */; };
+		F1A2B3C4D5E6F7080F /* ContentStateFixture.json in Resources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70810 /* ContentStateFixture.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -104,6 +106,10 @@
 		F1A2B3C4D5E6F70806A2B3C4 /* LiveActivityModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityModelTests.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F7080AA2B3C4 /* LiveActivityManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManagerTests.swift; sourceTree = "<group>"; };
+		F1A2B3C4D5E6F7080C /* SystemActivityRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemActivityRunner.swift; sourceTree = "<group>"; };
+		F1A2B3C4D5E6F7080D /* RunnerDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RunnerDebug.entitlements; sourceTree = "<group>"; };
+		F1A2B3C4D5E6F7080E /* RunnerRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RunnerRelease.entitlements; sourceTree = "<group>"; };
+		F1A2B3C4D5E6F70810 /* ContentStateFixture.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ContentStateFixture.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -124,6 +130,7 @@
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				F1A2B3C4D5E6F70806A2B3C4 /* LiveActivityModelTests.swift */,
 				F1A2B3C4D5E6F7080AA2B3C4 /* LiveActivityManagerTests.swift */,
+				F1A2B3C4D5E6F70810 /* ContentStateFixture.json */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -188,6 +195,9 @@
 				F1A2B3C4D5E6F70800A2B3C4 /* LiveActivityModel.swift */,
 				F1A2B3C4D5E6F70803A2B3C4 /* LiveActivityAttributes.swift */,
 				F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */,
+				F1A2B3C4D5E6F7080C /* SystemActivityRunner.swift */,
+				F1A2B3C4D5E6F7080D /* RunnerDebug.entitlements */,
+				F1A2B3C4D5E6F7080E /* RunnerRelease.entitlements */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -301,6 +311,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F1A2B3C4D5E6F7080F /* ContentStateFixture.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -395,6 +406,7 @@
 				F1A2B3C4D5E6F70801A2B3C4 /* LiveActivityModel.swift in Sources */,
 				F1A2B3C4D5E6F70802A2B3C4 /* LiveActivityAttributes.swift in Sources */,
 				F1A2B3C4D5E6F70807A2B3C4 /* LiveActivityManager.swift in Sources */,
+				F1A2B3C4D5E6F7080B /* SystemActivityRunner.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -726,6 +738,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
+				CODE_SIGN_ENTITLEMENTS = Runner/RunnerDebug.entitlements;
 			};
 			name = Debug;
 		};
@@ -748,6 +761,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
+				CODE_SIGN_ENTITLEMENTS = Runner/RunnerRelease.entitlements;
 			};
 			name = Release;
 		};

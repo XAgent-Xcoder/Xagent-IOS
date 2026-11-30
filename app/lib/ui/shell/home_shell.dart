@@ -14,6 +14,7 @@ import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
+import '../../state/host_live_activity_state.dart';
 import '../../state/hosts_state.dart' show HostKind, activeHostProvider;
 import '../../state/quick_panel_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
@@ -310,6 +311,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
             : ChatScreen(onOpenDrawer: _onMenu, backdrop: false));
     // The floating pet outside the app hears every pet state.
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
+    // 二期：打开/运行 managed 会话时，前台跟踪 Host Live Activity 卡。
+    ref.listen<void>(hostLiveActivityBridgeProvider, (_, _) {});
     return SafeModeNoticeListener(
       child: PhoneStopWatcher(
         child: PopScope(

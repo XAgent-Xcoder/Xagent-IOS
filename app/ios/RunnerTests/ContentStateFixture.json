@@ -1,0 +1,67 @@
+{
+  "name": "live-activity-content-state",
+  "description": "The three-field content-state carried in an APNs Live Activity push. The mutable push body is fixed to state/revision/occurredAt; runRef is deliberately excluded from the push and lives in the immutable ActivityAttributes instead. Shared verbatim by the Server encoding test and the Swift decode test.",
+  "cases": [
+    {
+      "name": "running-update",
+      "attributes": {
+        "runRef": "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f"
+      },
+      "contentState": {
+        "state": "running",
+        "revision": 1,
+        "occurredAt": 1700000000123
+      },
+      "aps": {
+        "timestamp": 1700000000,
+        "event": "update",
+        "content-state": {
+          "state": "running",
+          "revision": 1,
+          "occurredAt": 1700000000123
+        }
+      }
+    },
+    {
+      "name": "waiting-approval-update",
+      "attributes": {
+        "runRef": "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f"
+      },
+      "contentState": {
+        "state": "waiting_approval",
+        "revision": 2,
+        "occurredAt": 1700000000456
+      },
+      "aps": {
+        "timestamp": 1700000000,
+        "event": "update",
+        "content-state": {
+          "state": "waiting_approval",
+          "revision": 2,
+          "occurredAt": 1700000000456
+        }
+      }
+    },
+    {
+      "name": "done-end",
+      "attributes": {
+        "runRef": "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f"
+      },
+      "contentState": {
+        "state": "done",
+        "revision": 4,
+        "occurredAt": 1700000060000
+      },
+      "aps": {
+        "timestamp": 1700000060,
+        "event": "end",
+        "content-state": {
+          "state": "done",
+          "revision": 4,
+          "occurredAt": 1700000060000
+        },
+        "stale-date": 1700000060
+      }
+    }
+  ]
+}

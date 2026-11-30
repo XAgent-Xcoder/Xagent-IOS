@@ -1,6 +1,65 @@
 import Foundation
 import XCTest
 
+/// 共享 fixture：Server 编码测试与 Swift 解码测试都读同一份 content-state.json，
+/// 字段逐字相同（state/revision/occurredAt；runRef 不在推送体里）。
+/// 优先读环境变量 DSH_FIXTURES 指向的仓库 fixtures 目录（CI 主机上可用）；
+/// 否则回退到测试 bundle 内打包的 ContentStateFixture.json 资源，保证解码测试
+/// 在模拟器/无 env 环境下也真正执行，而不是跳过。
+private let fixtureDir = ProcessInfo.processInfo.environment["DSH_FIXTURES"] ?? ""
+
+/// 解析共享 content-state.json 的 Data：env 优先，bundle 资源兜底；都找不到返回 nil。
+private func loadFixtureData() -> Data? {
+  let envPath = fixtureDir + "/content-state.json"
+  if !fixtureDir.isEmpty, FileManager.default.fileExists(atPath: envPath) {
+    return try? Data(contentsOf: URL(fileURLWithPath: envPath))
+  }
+  if let url = Bundle(for: LiveContentStateFixtureTests.self).url(forResource: "ContentStateFixture", withExtension: "json") {
+    return try? Data(contentsOf: url)
+  }
+  return nil
+}
+
+private struct FixtureCase: Decodable {
+  let name: String
+  let attributes: Attributes
+  let contentState: LiveContentState
+}
+private struct Attributes: Decodable { let runRef: String }
+
+final class LiveContentStateFixtureTests: XCTestCase {
+
+  /// 读共享 fixture，逐条把 content-state 解码成 LiveContentState。与 Server 编码
+  /// 测试共读同一份 JSON，字段逐字对齐；任一字段被 Server 或 Swift 改坏都会在此失败。
+  func testDecodesSharedContentStateFixture() throws {
+    guard let data = loadFixtureData() else {
+      throw XCTSkip("shared content-state.json unavailable (no DSH_FIXTURES and no bundled resource)")
+    }
+    let decoded = try JSONDecoder().decode(FixtureRoot.self, from: data)
+    XCTAssertGreaterThanOrEqual(decoded.cases.count, 3, "fixture 至少含 running/waiting/done 三例")
+    for c in decoded.cases {
+      // runRef 在不可变 attributes 里，不在推送体；解码出的 content-state 只有三字段。
+      XCTAssertFalse(c.attributes.runRef.isEmpty)
+      XCTAssertGreaterThan(c.contentState.revision, 0)
+      XCTAssertFalse(c.contentState.state.isEmpty)
+      XCTAssertGreaterThanOrEqual(c.contentState.occurredAt, 0)
+    }
+    // 逐字段核对第一条，防止整体结构被改坏。
+    let running = try XCTUnwrap(decoded.cases.first(where: { $0.name == "running-update" }))
+    XCTAssertEqual(running.contentState.state, "running")
+    XCTAssertEqual(running.contentState.revision, 1)
+    XCTAssertEqual(running.contentState.occurredAt, 1700000000123)
+    XCTAssertEqual(running.attributes.runRef, "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f")
+    let done = try XCTUnwrap(decoded.cases.first(where: { $0.name == "done-end" }))
+    XCTAssertEqual(done.contentState.state, "done")
+    XCTAssertEqual(done.contentState.revision, 4)
+    XCTAssertEqual(done.contentState.occurredAt, 1700000060000)
+  }
+}
+
+/// fixture 顶层：{ name, description, cases: [FixtureCase] }。
+private struct FixtureRoot: Decodable { let cases: [FixtureCase] }
+
 final class LiveContentStateTests: XCTestCase {
 
   func testRoundTrip() throws {

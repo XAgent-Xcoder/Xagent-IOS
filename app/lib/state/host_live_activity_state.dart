@@ -1,0 +1,184 @@
+// 二期：Host Live Activity 的 Riverpod 接线。把 [LiveActivityTracker] 接到真实的
+// DshClient（调 managedAgent/trackLiveActivity）、RemoteAccount（Server 注册/轮换/
+// 结束订阅）、NotifyChannel（hostLive/hostLiveEnd + liveTokens 事件流）上。
+// 一期（本地宠物状态）由 liveActivityBridgeProvider 驱动，本 provider 只管
+// managed（Codex/ACP）会话的 Host 卡。两者不冲突：Swift 侧 applyLivePush 在
+// hostTracked 时拦截同一会话的本地推送。
+
+import 'dart:async';
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:dsh_remote/dsh_remote.dart' as remote;
+import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../remote/relay/dsh_remote_backend.dart';
+import '../notify/host_live_activity.dart';
+import 'chat_state.dart';
+import 'connection_state.dart';
+import 'hosts_state.dart';
+import 'managed_agents_state.dart';
+import 'notify_state.dart';
+import 'sessions_state.dart';
+
+/// 二期跟踪器。Notifier 持有 tracker 让它跨 provider 重建存活；tracker 内部的
+/// _stopped/_activeRunRef 管理生命周期。
+class HostLiveActivityController extends Notifier<void> {
+  LiveActivityTracker? _tracker;
+  String? _startedSessionId;
+  String? _startedHost;
+
+  @override
+  void build() {
+    // 监听前台：回前台时 reconcile（重取快照校正卡片）。
+    ref.listen(appForegroundProvider, (_, foreground) {
+      if (!foreground) return;
+      unawaited(_tracker?.reconcile());
+    });
+    // 监听会话切换：切走时 stop（清 hostTracked，恢复本地推送）。
+    ref.listen(currentSessionProvider, (previous, next) {
+      if (next != _startedSessionId) {
+        _stopCurrent();
+      }
+    });
+    ref.onDispose(() {
+      _stopCurrent();
+    });
+  }
+
+  /// 前台发起/查看 managed 会话时，由 UI 或会话切换触发。
+  /// 同一 Host+会话重连时复用现有 tracker（不重发 /end，不重建），只重新取快照校正卡；
+  /// 不同 Host 或不同会话才停止旧 tracker 并 /end。tracker 已停止（reconcile 报
+  /// MANAGED_TURN_NOT_ACTIVE）时不视为可复用——清掉旧实例，建一个新的。
+  /// 每次查询用调用方传入的当前 client（重连后 client 换了一个实例，旧闭包绑定的
+  /// client 可能已断开）。异步结果处理前核对 tracker 是否仍是当前实例，
+  /// 防止旧请求回来时清掉新订阅。
+  /// 快照成功后才记录"该会话已在跟踪"；快照失败（无活跃轮次）时不记录，
+  /// 后续该会话开始新一轮后能重新触发。
+  Future<void> start(String sessionId, String hostEncode, DshClient client, remote.RemoteAccount account) async {
+    final reusing = _tracker != null &&
+        _tracker!.isTracking &&
+        _startedSessionId == sessionId &&
+        _startedHost == hostEncode;
+    if (reusing) {
+      // 同一 Host+会话重连：复用 tracker，用当前 client 重新取快照校正卡（不 stop、不 /end）。
+      unawaited(_tracker!.reconcile(client: client));
+      return;
+    }
+    _stopCurrent();
+    final channel = ref.read(notifyChannelProvider);
+    final tracker = LiveActivityTracker(
+      fetchSnapshot: (sid) => trackLiveActivity(client, sid),
+      fetchWithClient: (c, sid) => trackLiveActivity(c, sid),
+      hostLive: ({required String host, required String sessionId, required LiveSnapshot snapshot}) {
+        unawaited(channel.hostLive(
+          host: host,
+          sessionId: sessionId,
+          runRef: snapshot.runRef,
+          state: snapshot.state,
+          revision: snapshot.revision,
+          occurredAt: snapshot.occurredAt,
+        ));
+      },
+      hostLiveEnd: () {
+        unawaited(channel.hostLiveEnd());
+      },
+      registerToken: (runRef, activityId, token) async {
+        final bearer = await account.accessToken();
+        await account.api.liveActivityRegister(
+          bearer,
+          runRef: runRef,
+          activityId: activityId,
+          pushToken: token,
+          environment: kReleaseMode ? 'production' : 'development',
+        );
+      },
+      endSubscription: (runRef, activityId, reason) async {
+        final bearer = await account.accessToken();
+        await account.api.liveActivityEnd(bearer, runRef: runRef, activityId: activityId, reason: reason);
+      },
+      tokenStream: channel.liveTokens.map((m) => (m['runRef']!, m['activityId']!, m['token']!)),
+    );
+    _tracker = tracker;
+    final started = await tracker.start(host: hostEncode, sessionId: sessionId, client: client);
+    // 异步等待期间可能已有新的 tracker 被创建（第二次 _maybeStart），旧结果不能覆盖新订阅。
+    if (!identical(_tracker, tracker)) return;
+    if (!started) {
+      _stopCurrent();
+    } else {
+      _startedSessionId = sessionId;
+      _startedHost = hostEncode;
+    }
+  }
+
+  void _stopCurrent() {
+    _tracker?.stop();
+    _tracker = null;
+    _startedSessionId = null;
+    _startedHost = null;
+  }
+}
+
+final hostLiveActivityProvider =
+    NotifierProvider<HostLiveActivityController, void>(HostLiveActivityController.new);
+
+/// 二期自动启动要跟踪的会话：当前打开的是 managed（Codex/ACP）会话且有一轮在跑时，
+/// 返回该 sessionId；否则 null。
+///
+/// 它同时覆盖两个实际入口：
+/// 1. 打开一轮已经在跑的任务——currentSessionProvider 变化时重新求值，新会话的
+///    running 为 true 时返回该会话。
+/// 2. 先打开空闲会话、再发送第一条消息——同一会话的 chatProvider.running 从
+///    false 变 true 时重新求值，返回该会话。
+///
+/// 只跟踪 managed 会话；原生 DSH 会话走一期的本地宠物卡。返回的会话交给
+/// [_maybeStart]，由它查 Host 快照（没有活跃轮次时 Host 回 MANAGED_TURN_NOT_ACTIVE，
+/// 跟踪器据此不记录"已启动"，下一轮开始时这里再次变化并能重新触发）。
+final currentManagedRunningProvider = Provider<String?>((ref) {
+  final session = ref.watch(currentSessionProvider);
+  if (session == null) return null;
+  if (ref.watch(managedSessionProvider(session)) == null) return null;
+  return ref.watch(chatProvider(session).select((s) => s.running)) ? session : null;
+});
+
+/// 二期自动启动：监听 currentManagedRunningProvider（覆盖打开已跑任务与空闲会话
+/// 发第一条消息两个入口）与连接建立（连接晚于页面就绪时补触发）。回前台的校正由
+/// controller 的 appForegroundProvider 监听走 tracker.reconcile，这里不再重复。
+final hostLiveActivityBridgeProvider = Provider<void>((ref) {
+  ref.listen(currentManagedRunningProvider, (previous, next) {
+    if (next == null) return;
+    unawaited(_maybeStart(ref, next));
+  }, fireImmediately: true);
+  // 连接建立/变化：连接晚于页面就绪时，连接建立后对当前 managed 会话补触发。
+  ref.listen(activeConnectionProvider, (_, next) {
+    final conn = next.value;
+    if (conn == null || conn.isLocal) return;
+    final session = ref.read(currentManagedRunningProvider);
+    if (session != null) unawaited(_maybeStart(ref, session));
+  });
+});
+
+/// 条件满足时启动跟踪器：前台 + managed 会话 + 连接可用 + live 开关开。
+Future<void> _maybeStart(Ref ref, String sessionId) async {
+  final prefs = ref.read(notifyPrefsProvider);
+  if (!(prefs.enabled && prefs.live)) return;
+  if (!ref.read(appForegroundProvider)) return;
+  final connection = ref.read(activeConnectionProvider).value;
+  if (connection == null || connection.isLocal) return;
+  // 只跟踪 managed（Codex/ACP）会话；原生 DSH 会话走一期的本地宠物卡。
+  final managed = ref.read(managedSessionProvider(sessionId));
+  if (managed == null) return;
+  // Server 注册/轮换/结束订阅要账号 bearer。relayBackendProvider 生产上恒为
+  // DshRemoteRelayBackend（带 account）；测试或非 relay 后端没有账号，直接跳过。
+  final backend = ref.read(relayBackendProvider);
+  final account = backend is DshRemoteRelayBackend ? backend.account : null;
+  if (account == null) return;
+  // 已在跟踪同一会话时不重复 start（controller 内部也检查，这里是快速短路）。
+  final notifier = ref.read(hostLiveActivityProvider.notifier);
+  await notifier.start(
+    sessionId,
+    ref.read(activeHostProvider).encode(),
+    connection.client,
+    account,
+  );
+}

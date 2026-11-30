@@ -250,6 +250,7 @@ class NotifyChannel {
   final MethodChannel _methods;
   final EventChannel _taps;
   final EventChannel _actions = const EventChannel('dsh/notify/actions');
+  final EventChannel _liveTokens = const EventChannel('dsh/notify/liveTokens');
 
   Future<NotifySystemStatus> status() async {
     try {
@@ -304,6 +305,30 @@ class NotifyChannel {
   /// Tells the live activity what to show (see [LivePush]).
   Future<void> live(LivePush push) => _call('live', push.toMap());
 
+  /// 二期：把 Host `managedAgent/trackLiveActivity` 的快照转给 Swift 建/更新
+  /// Host 卡。载荷是 Host 返回的 {runRef, state, revision, occurredAt}，外加
+  /// host/sessionId（拼 widgetURL 用）。Host 的 runRef 与本地 host|sid|sinceMs 不同，
+  /// Swift 侧按 Host runRef 建卡并拦截同一会话的本地推送（见 applyHostSnapshot）。
+  Future<void> hostLive({
+    required String host,
+    required String sessionId,
+    required String runRef,
+    required String state,
+    required int revision,
+    required int occurredAt,
+  }) => _call('hostLive', {
+    'host': host,
+    'sessionId': sessionId,
+    'runRef': runRef,
+    'state': state,
+    'revision': revision,
+    'occurredAt': occurredAt,
+  });
+
+  /// 二期：Host 跟踪结束（终态或切走）。Swift 清 hostTracked，恢复本地推送；
+  /// 卡由 Server 的 APNs end 推送结束，不本地 end。
+  Future<void> hostLiveEnd() => _call('hostLiveEnd');
+
   Future<LiveSystemStatus> liveStatus() async {
     try {
       final raw = await _methods.invokeMethod<Object?>('liveStatus');
@@ -343,6 +368,17 @@ class NotifyChannel {
       .map(NotifyAction.fromMap)
       .where((a) => a != null)
       .cast<NotifyAction>()
+      .handleError((Object _) {}, test: (e) => e is MissingPluginException || e is PlatformException);
+
+  /// 二期：Host Live Activity 的 push token（系统交付初交与轮换各推一次），
+  /// 载荷 {runRef, activityId, token}。监听者据此向 Server 注册 / 轮换订阅。
+  /// 同 [taps] 规则：原生侧不存在时静默忽略。
+  Stream<Map<String, String>> get liveTokens => _liveTokens
+      .receiveBroadcastStream()
+      .map((raw) => (raw is Map)
+          ? raw.map((k, v) => MapEntry(k as String, v as String))
+          : <String, String>{})
+      .where((m) => m['runRef'] != null && m['activityId'] != null && m['token'] != null)
       .handleError((Object _) {}, test: (e) => e is MissingPluginException || e is PlatformException);
 
   /// Shows how [action] went on its notification.

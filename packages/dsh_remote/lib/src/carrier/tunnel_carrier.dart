@@ -46,6 +46,7 @@ const Set<String> harnessRemoteAllowlist = {
   // Xcodex managed Agent plugin; older Hosts may still refuse these endpoints.
   'managedAgent/agents',
   'managedAgent/create',
+  'managedAgent/trackLiveActivity',
   'messageFeedback/delete',
   'messageFeedback/list',
   'messageFeedback/put',

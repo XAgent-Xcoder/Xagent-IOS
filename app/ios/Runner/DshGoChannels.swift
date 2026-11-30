@@ -43,6 +43,7 @@ final class DshGoChannels {
   private let notifyChannel: FlutterMethodChannel
   private let notifyTaps: FlutterEventChannel
   private let notifyActions: FlutterEventChannel
+  private let liveTokensChannel: FlutterEventChannel
   private let linksChannel: FlutterMethodChannel
   private let shareChannel: FlutterMethodChannel
   private let filesChannel: FlutterMethodChannel
@@ -51,6 +52,7 @@ final class DshGoChannels {
   private let stubChannelNames: [String]
   private var tapSink: FlutterEventSink?
   private var actionSink: FlutterEventSink?
+  private var liveTokenSink: FlutterEventSink?
   private var stashedLaunchLink: String?
 
   /// 通知被点开：载荷从通知自身的 userInfo 取（冷启动后内存 map 已丢，但
@@ -69,12 +71,19 @@ final class DshGoChannels {
     linksChannel.invokeMethod("link", arguments: ["uri": absoluteString])
   }
 
+  /// 系统交付 Host Live Activity 的 push token（或轮换后的新 token）：
+  /// (runRef, activityId, token) 推给 dsh/notify/liveTokens，Dart 向 Server 注册 / 轮换订阅。
+  func emitLiveToken(runRef: String, activityId: String, token: String) {
+    liveTokenSink?(["runRef": runRef, "activityId": activityId, "token": token])
+  }
+
   init(messenger: FlutterBinaryMessenger) {
     binaryMessenger = messenger
     appChannel = FlutterMethodChannel(name: "dsh/app", binaryMessenger: messenger)
     notifyChannel = FlutterMethodChannel(name: "dsh/notify", binaryMessenger: messenger)
     notifyTaps = FlutterEventChannel(name: "dsh/notify/taps", binaryMessenger: messenger)
     notifyActions = FlutterEventChannel(name: "dsh/notify/actions", binaryMessenger: messenger)
+    liveTokensChannel = FlutterEventChannel(name: "dsh/notify/liveTokens", binaryMessenger: messenger)
     linksChannel = FlutterMethodChannel(name: "dsh/links", binaryMessenger: messenger)
     shareChannel = FlutterMethodChannel(name: "dsh/share", binaryMessenger: messenger)
     filesChannel = FlutterMethodChannel(name: "dsh/files", binaryMessenger: messenger)
@@ -140,6 +149,13 @@ final class DshGoChannels {
   // ── dsh/notify：任务完成本地通知 + tap 事件流 ────────────────────────
   private func wireNotify() {
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+    // Host Live Activity 建卡后系统交付 push token 时，Manager 回调它，我们经
+    // dsh/notify/liveTokens 推给 Dart，Dart 向 Server 注册 / 轮换订阅。本地卡不触发。
+    if #available(iOS 16.2, *) {
+      LiveActivityIOS.shared.onHostToken = { [weak self] runRef, activityId, token in
+        self?.emitLiveToken(runRef: runRef, activityId: activityId, token: token)
+      }
+    }
     notifyChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterMethodNotImplemented); return }
       switch call.method {
@@ -171,6 +187,25 @@ final class DshGoChannels {
         if #available(iOS 16.2, *), let url = URL(string: UIApplication.openSettingsURLString), UIApplication.shared.canOpenURL(url) {
           UIApplication.shared.open(url); result(true)
         } else { result(false) }
+      // 二期：Dart 调完 Host trackLiveActivity 拿到快照，转给 Swift 建/更新 Host 卡。
+      // 载荷：{host, sessionId, runRef, state, revision, occurredAt}（毫秒）。
+      case "hostLive":
+        if #available(iOS 16.2, *) {
+          let a = call.arguments as? [String: Any]
+          if let host = a?["host"] as? String, let sid = a?["sessionId"] as? String,
+             let runRef = a?["runRef"] as? String, let state = a?["state"] as? String,
+             let revision = a?["revision"] as? Int, let occurredAt = a?["occurredAt"] as? Int {
+            LiveActivityIOS.shared.applyHostSnapshot(
+              host: host, sessionId: sid, runRef: runRef,
+              state: state, revision: revision, occurredAt: occurredAt)
+          }
+        }
+        result(nil)
+      // 二期：Host 跟踪结束（终态 done/failed/stopped/ended，或用户切走）。
+      // 清 hostTracked，让本地宠物推送恢复；卡由 Server 的 APNs end 推送结束。
+      case "hostLiveEnd":
+        if #available(iOS 16.2, *) { LiveActivityIOS.shared.untrackHost() }
+        result(nil)
       case "actionResult": result(nil)
       default: result(FlutterMethodNotImplemented)
       }
@@ -181,6 +216,9 @@ final class DshGoChannels {
     notifyTaps.setStreamHandler(tapHandler)
     let actionHandler = DshGoEventSinkHandler() { [weak self] in self?.actionSink = $0 }
     notifyActions.setStreamHandler(actionHandler)
+    // Host Live Activity 的 push token（初交与轮换）推给 Dart，向 Server 注册 / 轮换订阅。
+    let tokenHandler = DshGoEventSinkHandler() { [weak self] in self?.liveTokenSink = $0 }
+    liveTokensChannel.setStreamHandler(tokenHandler)
   }
 
   private func postNotification(_ args: [String: Any]?) {

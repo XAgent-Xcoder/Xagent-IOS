@@ -32,6 +32,7 @@ import '../../links/share_intake.dart';
 import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/compose_inbox.dart';
+import '../../state/host_live_activity_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
@@ -211,6 +212,8 @@ class _PetHostState extends ConsumerState<_PetHost> {
   @override
   Widget build(BuildContext context) {
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
+    // 二期：打开/运行 managed 会话时，前台跟踪 Host Live Activity 卡。
+    ref.listen<void>(hostLiveActivityBridgeProvider, (_, _) {});
     return const SizedBox.shrink();
   }
 }

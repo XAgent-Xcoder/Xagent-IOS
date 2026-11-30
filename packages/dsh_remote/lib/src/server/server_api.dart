@@ -726,6 +726,58 @@ class RemoteServerApi {
   /// `DELETE /api/v1/devices/self`: revokes this device on the Server.
   Future<void> revokeSelf(String accessToken) => _request('DELETE', '/api/v1/devices/self', bearer: accessToken);
 
+  // ── iOS Live Activity (protocol ios-live-activity-protocol.md §3.3/§3.4) ──
+  // The phone's own device id comes from the Server's deviceAuth, never the body,
+  // so only runRef / activityId / pushToken / environment go out. A `409` here
+  // means the runRef is not owned by this phone's Host (RUN_NOT_OWNED_BY_HOST);
+  // the caller treats it as "drop the subscription", not a retryable failure.
+
+  /// `POST /api/v1/ios/liveActivity/register`: first delivery and every rotation
+  /// of an activity's push token. Idempotent per (runRef, activityId, pushToken).
+  Future<Object?> liveActivityRegister(
+    String accessToken, {
+    required String runRef,
+    required String activityId,
+    required String pushToken,
+    required String environment,
+  }) =>
+      _request(
+        'POST',
+        '/api/v1/ios/liveActivity/register',
+        body: {'runRef': runRef, 'activityId': activityId, 'pushToken': pushToken, 'environment': environment},
+        bearer: accessToken,
+      );
+
+  /// `POST /api/v1/ios/liveActivity/rotate`: the Server's actual behavior is to
+  /// revoke the binding whose pushToken matches the old one. Only remove that
+  /// binding; a rotated (newer-token) binding survives a late response.
+  Future<Object?> liveActivityRotate(String accessToken, {required String runRef, required String pushToken}) =>
+      _request('POST', '/api/v1/ios/liveActivity/rotate', body: {'runRef': runRef, 'pushToken': pushToken}, bearer: accessToken);
+
+  /// `POST /api/v1/ios/liveActivity/end`: clean up the subscription when the
+  /// activity ends ([reason] `dismissed`) or the device unbinds (`unbound`).
+  /// `token-invalid` is used when APNs reports an unusable token.
+  ///
+  /// [pushToken] is optional: the Server schema is `pushToken: string().min(1).max(2048).optional()`,
+  /// so a `null` value would fail validation (optional allows only absent, not null). When null,
+  /// the field is omitted entirely and the Server removes the binding by runRef+activityId alone —
+  /// which is what the iOS app sends on dismissal (it only knows runRef+activityId, not the token).
+  Future<Object?> liveActivityEnd(
+    String accessToken, {
+    required String runRef,
+    required String activityId,
+    String? pushToken,
+    required String reason,
+  }) {
+    final body = <String, Object?>{
+      'runRef': runRef,
+      'activityId': activityId,
+      if (pushToken != null) 'pushToken': pushToken,
+      'reason': reason,
+    };
+    return _request('POST', '/api/v1/ios/liveActivity/end', body: body, bearer: accessToken);
+  }
+
   /// `GET /api/v1/turn/credentials?connection_id=`: STUN / TURN servers for
   /// one authorized connection (TURN credentials are short-lived). Entries
   /// without usable `urls` are skipped.

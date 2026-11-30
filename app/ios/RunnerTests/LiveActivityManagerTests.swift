@@ -8,6 +8,15 @@ final class FakeRunner: ActivityRunner {
   var ends: [Int] = []
   /// request 是否返回「建成」；默认成功。测试建卡失败恢复时置 false。
   var requestSuccess = true
+  /// 协议要求的 onToken：Manager 在建 Host 快照卡前会赋值它。测试用 setter 把它
+  /// 记到 capturedOnToken，再手动触发以断言 (activityId, token) 是否被上报。
+  var onToken: ((String, String) -> Void)? {
+    get { capturedOnToken }
+    set { capturedOnToken = newValue }
+  }
+  private(set) var capturedOnToken: ((String, String) -> Void)?
+  /// 测试用：触发当前 capturedOnToken，模拟系统异步交付 push token。
+  func deliverToken(activityId: String, token: String) { capturedOnToken?(activityId, token) }
 
   func request(runRef: String, host: String, sessionId: String, content: LiveContentState) -> Bool {
     requests.append((runRef, host, sessionId))
@@ -230,5 +239,184 @@ final class LiveActivityManagerTests: XCTestCase {
     XCTAssertEqual(runner.requests.count, 2)
     XCTAssertEqual(runner.ends.count, 1)
     XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000001000")
+  }
+
+  // ── 二期：Host 快照主链路（runRef 用 Host 的 UUID，非 host|sid|sinceMs）────────
+  // 前台收 snapshot：request 一次，currentRunRef 用 Host 的 runRef。
+  func testHostSnapshotForegroundCreatesWithHostRunRef() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    XCTAssertEqual(m.currentRunRef, "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f")
+    XCTAssertEqual(runner.requests.count, 1)
+    XCTAssertEqual(runner.requests[0].runRef, "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f")
+    XCTAssertEqual(runner.updates.count, 0)          // 首帧是 create 不是 update
+    XCTAssertNotNil(m.hostTracked)
+  }
+
+  // 二期：同一轮后续状态（revision 增大）更新原卡，不重新 create。
+  func testHostSnapshotSameRunUpdatesNotCreates() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    let runRef = "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f"
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: runRef,
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: runRef,
+                         state: "done", revision: 2, occurredAt: 1700000002456)
+    XCTAssertEqual(runner.requests.count, 1)
+    XCTAssertEqual(runner.updates.count, 1)
+    XCTAssertEqual(runner.updates[0].state, "done")
+    XCTAssertEqual(runner.updates[0].revision, 2)
+    XCTAssertEqual(m.currentRunRef, runRef)
+  }
+
+  // 二期乱序保护：revision 回退的迟到事件不更新、不结束、不建卡。
+  func testHostSnapshotStaleRevisionDiscarded() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    let runRef = "9f1c2e4d-6a3b-4c5d-8e7f-1a2b3c4d5e6f"
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: runRef,
+                         state: "done", revision: 4, occurredAt: 1700000004000)
+    let before = (runner.ends.count, runner.updates.count, runner.requests.count)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: runRef,
+                         state: "running", revision: 2, occurredAt: 1700000000123)
+    XCTAssertEqual(runner.ends.count, before.0)
+    XCTAssertEqual(runner.updates.count, before.1)
+    XCTAssertEqual(runner.requests.count, before.2)
+  }
+
+  // 二期换轮：新 runRef → end 旧卡 + create 新卡。revision 每轮从 1 开始（不是全局
+  // 单调），所以 B 轮的 revision 可以比 A 轮更小——runRef 先判，revision 只在同轮内
+  // 比新旧。真实序列：A 轮跑到 4，B 轮从 1 开始，B 不能被乱序保护丢弃。
+  func testHostSnapshotNewRunReplacesOld() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "waiting_approval", revision: 2, occurredAt: 1700000001000)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 3, occurredAt: 1700000002000)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "done", revision: 4, occurredAt: 1700000003000)
+    XCTAssertEqual(runner.requests.count, 1)            // A 轮只建过一次卡
+    XCTAssertEqual(runner.updates.count, 3)             // 三次同轮更新
+    // B 轮：新 runRef、revision 重新从 1 开始。必须创建新卡，不能当旧事件丢弃。
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-b",
+                         state: "running", revision: 1, occurredAt: 1700000005000)
+    XCTAssertEqual(runner.requests.count, 2)            // B 轮建了新卡
+    XCTAssertEqual(runner.ends.count, 1)                // A 轮被 end
+    XCTAssertEqual(m.currentRunRef, "run-b")
+  }
+
+  // 二期换轮后，上一轮迟到的终态（旧 runRef、更大 revision）不能改写新卡。
+  func testHostSnapshotLateOldTurnDoesNotClobberNewRun() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 3, occurredAt: 1700000000123)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-b",
+                         state: "running", revision: 1, occurredAt: 1700000005000)
+    let before = (runner.ends.count, runner.updates.count, runner.requests.count)
+    // A 轮迟到的 done（revision 5 比 B 的 1 大，但 runRef 不同）→ 必须丢弃。
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "done", revision: 5, occurredAt: 1700000006000)
+    XCTAssertEqual(runner.ends.count, before.0)
+    XCTAssertEqual(runner.updates.count, before.1)
+    XCTAssertEqual(runner.requests.count, before.2)
+    XCTAssertEqual(m.currentRunRef, "run-b")
+  }
+
+  // 二期：已有本地一期宠物卡（host|sid|sinceMs），后台收到 Host 快照，回前台要换卡。
+  func testForegroundReconcileSwapsLocalCardToHostSnapshot() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    // 一期本地卡（前台建）
+    m.setForeground(true)
+    m.applyLivePush(["enabled": true,
+                     "activity": ["kind": "running", "host": "relay:abc", "sessionId": "s1", "sinceMs": 1700000000000]],
+                    occurredAt: 1700000000000)
+    XCTAssertEqual(runner.requests.count, 1)
+    XCTAssertEqual(m.currentRunRef, "relay:abc|s1|1700000000000")
+    // 切后台
+    m.setForeground(false)
+    // 后台收到 Host 快照（决策 1：后台暂存不建）
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    XCTAssertEqual(runner.requests.count, 1)            // 后台没建
+    // 回前台：用 Host 卡换掉本地卡
+    m.setForeground(true)
+    XCTAssertEqual(runner.requests.count, 2)            // 建了 Host 卡
+    XCTAssertEqual(runner.ends.count, 1)                // 本地卡被 end
+    XCTAssertEqual(m.currentRunRef, "run-a")
+    XCTAssertNotNil(m.hostTracked)
+  }
+
+  // 二期 token 上报：建卡前接好 onToken，系统交付后把 (runRef, activityId, token) 交 Dart。
+  func testHostSnapshotDeliversTokenToDart() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    var got: (String, String, String)?
+    m.onHostToken = { runRef, activityId, token in got = (runRef, activityId, token) }
+    m.setForeground(true)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    XCTAssertNil(got)                                   // 建卡后才交付，先没有
+    runner.deliverToken(activityId: "system-id-1", token: "tok-1")
+    XCTAssertEqual(got?.0, "run-a")
+    XCTAssertEqual(got?.1, "system-id-1")
+    XCTAssertEqual(got?.2, "tok-1")
+  }
+
+  // 二期后台暂存 + 回前台补建：后台收到 snapshot 不建卡，回前台才建（决策 1）。
+  func testHostSnapshotBackgroundDefersToForeground() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(false)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    XCTAssertEqual(runner.requests.count, 0)            // 后台没建
+    m.setForeground(true)
+    XCTAssertEqual(runner.requests.count, 1)            // 回前台补建
+    XCTAssertEqual(m.currentRunRef, "run-a")
+  }
+
+  // 二期 hostTracked 拦截本地推送：Host 跟踪期间，同一会话的本地宠物状态不建本地卡。
+  func testHostTrackedBlocksLocalPushForSameSession() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    XCTAssertEqual(runner.requests.count, 1)
+    m.applyLivePush(["enabled": true,
+                     "activity": ["kind": "running", "host": "relay:abc", "sessionId": "s1", "sinceMs": 1700000000000]],
+                    occurredAt: 1700000001000)
+    XCTAssertEqual(runner.requests.count, 1)            // 本地推送被拦截，没再建本地卡
+    m.untrackHost()                                     // untrackHost 后本地推送恢复
+    m.applyLivePush(["enabled": true,
+                     "activity": ["kind": "running", "host": "relay:abc", "sessionId": "s1", "sinceMs": 1700000000000]],
+                    occurredAt: 1700000002000)
+    XCTAssertEqual(runner.requests.count, 2)
+  }
+
+  // 二期 untrackHost 清 hostTracked 与 revision，本地推送恢复。
+  func testUntrackHostRestoresLocalPush() {
+    let runner = FakeRunner()
+    let m = LiveActivityManager(runner: runner)
+    m.setForeground(true)
+    m.applyHostSnapshot(host: "relay:abc", sessionId: "s1", runRef: "run-a",
+                         state: "running", revision: 1, occurredAt: 1700000000123)
+    XCTAssertNotNil(m.hostTracked)
+    m.untrackHost()
+    XCTAssertNil(m.hostTracked)
+    m.applyLivePush(runningPush(), occurredAt: 1700000003000)
+    XCTAssertEqual(runner.requests.count, 2)
   }
 }
