@@ -154,19 +154,21 @@ abstract final class AppType {
   /// | labelLarge | 14 / 1.4 w600 | 按钮 |
   /// | labelMedium | 12 / 1.35 w600 | Chip、胶囊 |
   /// | labelSmall | 11 / 1.35 | 时间戳、角标 |
+  /// 字距随字号变（光学字距）：大号展示字收紧（字越大字母间隙视觉上越散），
+  /// 小号元信息略放宽保可读。正文保持 0。label 档原本就有正字距，不动。
   static const textTheme = TextTheme(
-    displayLarge: TextStyle(fontSize: 36, fontWeight: FontWeight.w300, height: 1.2, leadingDistribution: _even),
-    displayMedium: TextStyle(fontSize: 32, fontWeight: FontWeight.w300, height: 1.2, leadingDistribution: _even),
-    displaySmall: TextStyle(fontSize: 28, fontWeight: FontWeight.w300, height: 1.25, leadingDistribution: _even),
-    headlineLarge: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, height: 1.3, leadingDistribution: _even),
-    headlineMedium: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, height: 1.3, leadingDistribution: _even),
-    headlineSmall: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.35, leadingDistribution: _even),
-    titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, height: 1.4, leadingDistribution: _even),
-    titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.45, leadingDistribution: _even),
+    displayLarge: TextStyle(fontSize: 36, fontWeight: FontWeight.w300, height: 1.2, letterSpacing: -0.5, leadingDistribution: _even),
+    displayMedium: TextStyle(fontSize: 32, fontWeight: FontWeight.w300, height: 1.2, letterSpacing: -0.4, leadingDistribution: _even),
+    displaySmall: TextStyle(fontSize: 28, fontWeight: FontWeight.w300, height: 1.25, letterSpacing: -0.3, leadingDistribution: _even),
+    headlineLarge: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, height: 1.3, letterSpacing: -0.3, leadingDistribution: _even),
+    headlineMedium: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, height: 1.3, letterSpacing: -0.25, leadingDistribution: _even),
+    headlineSmall: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.35, letterSpacing: -0.2, leadingDistribution: _even),
+    titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, height: 1.4, letterSpacing: -0.15, leadingDistribution: _even),
+    titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.45, letterSpacing: -0.1, leadingDistribution: _even),
     titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.45, leadingDistribution: _even),
     bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, height: 1.65, leadingDistribution: _even),
     bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.55, leadingDistribution: _even),
-    bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, height: 1.5, leadingDistribution: _even),
+    bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, height: 1.5, letterSpacing: 0.1, leadingDistribution: _even),
     labelLarge: TextStyle(
       fontSize: 14,
       fontWeight: FontWeight.w600,

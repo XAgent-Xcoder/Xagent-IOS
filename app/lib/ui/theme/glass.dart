@@ -235,7 +235,8 @@ class _GlassEdgePainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [rim, rim.withValues(alpha: 0)],
-          stops: const [0, 0.45],
+          // 顶边高光收得更紧：光只落在形状上缘，不漫到半个面。
+          stops: const [0, 0.3],
         ).createShader(rect);
       canvas.drawPath(path, highlight);
     }

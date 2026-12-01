@@ -56,3 +56,17 @@
 Apple 协议参考：[Starting and updating Live Activities with ActivityKit push notifications](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications)。
 
 协议冻结时同步 docs/protocol.md 和共享类型。若在 apps/server 实现，作为可选 APNs 投递模块，默认可无凭据运行既有服务；同步 docs/server.md、apps/server/README.md、apps/server/README.zh.md 的配置、能力及验证边界。正式部署另行安排。
+
+## 2026-11-30 问题记录：锁屏后连接暂停与 CallKit 编译失败
+
+提交 `de4a783` 尝试在 App 进入后台时上报一通模拟外呼，目的是让手机继续通过 WebSocket／WebRTC 接收电脑上的聊天内容和执行日志，减少解锁后的重连等待。该实现目前阻塞 Runner 编译，后台连接效果未经真机验证。
+
+**复现与定位**　使用 Xcode 26.6 和 iOS Simulator 26.5 SDK 对 `VoIPKeepAlive.swift` 做 Swift 类型检查，可复现 Xcode 中的一组红错。配置阶段引用了 SDK 中不存在的 `supportedReasonForReset` 和 `maximumActiveCalls`，结束通话时调用了不存在的 `endCalls`，代理还缺少必需的 `providerDidReset(_:)`。后续枚举类型推断错误由这些无效调用引起。[对应实现](../../app/ios/Runner/VoIPKeepAlive.swift)
+
+| 用户场景 | 影响与待验收项 |
+| --- | --- |
+| 锁屏查看待审批、恢复运行和完成状态 | 已建卡、活动 token 注册成功且 Server 配好 APNs 后，由 Host 上报、Server 推送、系统更新灵动岛。此路径独立于手机的聊天连接。真机锁屏后从电脑触发审批、批准并完成任务，依次记录 Host 状态、APNs 接受结果和同一张卡的实际显示。 |
+| 解锁后继续看原会话 | App 挂起期间，实时文字和日志可能暂停。真机验收时让电脑在锁屏期间继续输出，解锁后核对手机能否自动重连原会话并补齐消息，检查有无遗漏或重复。 |
+| 锁屏时每条回复都弹通知 | 这是普通远程通知的需求。仅靠手机收到实时消息后生成本地提醒，在挂起期间可能错过；活动 token 注册成功只能证明灵动岛的推送地址已登记。 |
+
+**建议处置（待实施）**　撤除本次模拟外呼保活实现及其专属接线，包括 Runner 的源文件和工程引用、AppDelegate 的前后台调用、Info.plist 中为它添加的 `voip` 项。保留现有前台重连、ActivityKit 和 APNs 链路。撤除后先重新构建 Runner，再分别验收锁屏状态更新与解锁后消息补齐。
