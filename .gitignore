@@ -12,3 +12,6 @@ tmp-screenshots/
 # Python bytecode
 **/__pycache__/
 *.pyc
+
+# Xcode build products (index, module cache, SPM checkout)
+.build-aps/
