@@ -126,23 +126,20 @@ struct LiveActivityViews: View {
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(.white)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
       HStack(spacing: 8) {
         statusIcon
           .frame(width: 32, height: 32)
         Text(label)
           .font(.system(size: 21, weight: .semibold))
           .foregroundStyle(.white)
+        Spacer(minLength: 8)
         if attributes.sinceMs > 0, !isTerminal {
           Text(Date(timeIntervalSince1970: TimeInterval(attributes.sinceMs) / 1000), style: .timer)
             .font(.system(size: 13))
             .foregroundStyle(.secondary)
             .monospacedDigit()
-            .multilineTextAlignment(.trailing)
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
