@@ -7,7 +7,7 @@
 ## 插件页
 
 <!-- nav: commonSettings,hubPlugins -->
-`设置 › 插件` · [打开](dshgo://open/plugins)
+`设置 › 插件` · [打开](xagent://open/plugins)
 
 分**已安装**和**插件市场**两个页签。已安装分你装的插件和 **DSH 官方**组件两组，部分官方组件要先点**获取**安装；下拉或点右上角刷新。
 

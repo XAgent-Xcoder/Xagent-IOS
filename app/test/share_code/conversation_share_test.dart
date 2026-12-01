@@ -123,7 +123,7 @@ void main() {
       final other = ConversationAsset.of(Uint8List.fromList([1, 2, 3]), mediaType: 'image/png');
       final text = encodeConversationFile(share, [asset, other]);
       final envelope = jsonDecode(text) as Map<String, Object?>;
-      expect(envelope['dshgo'], 2);
+      expect(envelope['xagent'], 2);
       expect(envelope['kind'], 'conversation');
       expect(envelope['name'], '带图');
       // Only pictures the conversation uses.

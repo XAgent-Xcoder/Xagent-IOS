@@ -29,7 +29,7 @@ void main() {
     test('dl.dshtui.com, then GitHub and the accelerators, the API last; nothing on go.dshtui.com', () {
       expect(sources.channel, isNull);
       expect(sources.feed.toString(), _dlFeed);
-      expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
+      expect(sources.mirrors.map((m) => m.id), ['xagent', 'github', 'ghfast', 'gh-proxy']);
       final endpoints = sources.metadataEndpoints();
       expect(endpoints.map((e) => e.id), ['feed', 'manifest:github', 'manifest:ghfast', 'manifest:gh-proxy', 'api']);
       expect(endpoints.map((e) => e.url.toString()).take(3), [_dlFeed, _manifest, 'https://ghfast.top/$_manifest']);
@@ -112,7 +112,7 @@ void main() {
 
     test('its update.json comes first, then GitHub; downloads try it first', () {
       expect(sources.feed.toString(), _mirrorFeed);
-      expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
+      expect(sources.mirrors.map((m) => m.id), ['xagent', 'github', 'ghfast', 'gh-proxy']);
       final urls = sources.downloadUrls([Uri.parse(_githubApk)]);
       expect(urls.map((u) => u.url.toString()), [
         _mirrorApk,
@@ -199,7 +199,7 @@ void main() {
       final sources = buildUpdateSources(feed: 'https://update.example.com/dsh/update.json');
       expect(sources.feed.toString(), 'https://update.example.com/dsh/update.json');
       expect(sources.metadataEndpoints().first.id, 'feed');
-      expect(sources.mirrors.first.id, 'dshgo');
+      expect(sources.mirrors.first.id, 'xagent');
       expect(buildUpdateSources(feed: '').feed, isNull);
       expect(buildUpdateSources(mirror: _mirror, feed: '').feed, isNull);
     });
@@ -218,11 +218,11 @@ void main() {
 
     test('accelerators replaced or dropped', () {
       expect(buildUpdateSources(accelerators: 'https://a.example/').mirrors.map((m) => m.id), [
-        'dshgo',
+        'xagent',
         'github',
         'custom0',
       ]);
-      expect(buildUpdateSources(accelerators: '').mirrors.map((m) => m.id), ['dshgo', 'github']);
+      expect(buildUpdateSources(accelerators: '').mirrors.map((m) => m.id), ['xagent', 'github']);
     });
   });
 }

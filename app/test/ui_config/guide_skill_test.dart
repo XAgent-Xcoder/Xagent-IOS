@@ -59,7 +59,7 @@ void main() {
     for (final MapEntry(key: path, value: text) in guide.files.entries) {
       for (final match in link.allMatches(text)) {
         final target = match[1]!;
-        if (RegExp(r'^(https?|mailto|dshgo):').hasMatch(target)) continue;
+        if (RegExp(r'^(https?|mailto|xagent):').hasMatch(target)) continue;
         final resolved = Uri.parse(path).resolve(target.split('#').first).path;
         expect(guide.files.keys, contains(resolved), reason: '$path → $target');
       }

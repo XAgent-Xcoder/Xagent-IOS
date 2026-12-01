@@ -29,7 +29,7 @@ void main() {
       }
       final root = await Directory.systemTemp.createTemp('gist-envelope-');
       addTearDown(() => root.delete(recursive: true));
-      final file = await File('${root.path}/profile.dshgo').writeAsString(text);
+      final file = await File('${root.path}/profile.xagent').writeAsString(text);
       final fromFile = decodeShareFile(await file.readAsString()) as ProfileShare;
       expect(fromFile.toJson(), profile.toJson());
       final net = FakeShareNet()..gists[id] = text;
@@ -52,7 +52,7 @@ void main() {
   test('invalid envelope error does not poison the next valid Gist read', () async {
     final code = encodeShareCode(profile);
     final link = ShareLink.gist(id, code.split('.').last);
-    final net = FakeShareNet()..gists[id] = '{"dshgo":1,"code":';
+    final net = FakeShareNet()..gists[id] = '{"xagent":1,"code":';
     await expectLater(resolveShareLink(link, net), throwsA(isA<ShareDecodeException>()));
     net.gists[id] = encodeShareFile(profile, code: code);
     expect((await resolveShareLink(link, net) as ProfileShare).toJson(), profile.toJson());

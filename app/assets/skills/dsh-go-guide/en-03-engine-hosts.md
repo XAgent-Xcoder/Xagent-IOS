@@ -14,7 +14,7 @@ You can add DSH to this phone anytime: tap **Install runtime** on the engine pag
 ## This phone's engine
 
 <!-- nav: commonSettings,hubSettingsEngine -->
-`Settings › Local engine` · [Open](dshgo://open/engine)
+`Settings › Local engine` · [Open](xagent://open/engine)
 
 - **Start**, **Stop**, **Restart**: stopping asks first; both stopping and restarting interrupt active chats.
 - If the engine fails to start, the page shows the cause and ways to fix it, such as retrying, **Start in Safe mode** or viewing logs.
@@ -58,7 +58,7 @@ Open the chat list and tap the current host's name at the bottom to open **Switc
 Tap the icon to the left of the host name for details: remote hosts show their name, connection status and current network path, with an on-demand latency measurement where supported. For this phone, it opens **Local engine**. The host name and dropdown arrow still switch hosts.
 
 <!-- nav: remoteSwitchHost,remoteManageHosts -->
-`Switch host › Manage remote hosts` · [Open](dshgo://open/remote)
+`Switch host › Manage remote hosts` · [Open](xagent://open/remote)
 
 It's in Settings too:
 

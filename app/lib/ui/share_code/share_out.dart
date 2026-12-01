@@ -1,4 +1,4 @@
-// Where a share code goes — the clipboard, the Android share sheet, a `.dshgo`
+// Where a share code goes — the clipboard, the Android share sheet, a `.xagent`
 // file in Download/DSH-Go. A seam: tests record instead.
 
 import 'dart:io';
@@ -39,7 +39,7 @@ class ShareOut {
 
   Future<void> shareText(String text) => _share(ShareParams(text: text));
 
-  /// `dsh-go-profile-20261024.dshgo` / `dsh-go-plugin-notes.dshgo`.
+  /// `dsh-go-profile-20261024.xagent` / `dsh-go-plugin-notes.xagent`.
   String fileName({required bool profile, String? name}) {
     final t = _clock();
     String two(int n) => n.toString().padLeft(2, '0');

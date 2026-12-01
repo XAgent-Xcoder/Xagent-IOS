@@ -7,7 +7,7 @@ Plugins install on the current host. The top of the page says **Install to: This
 ## Plugins page
 
 <!-- nav: commonSettings,hubPlugins -->
-`Settings › Plugins` · [Open](dshgo://open/plugins)
+`Settings › Plugins` · [Open](xagent://open/plugins)
 
 Two tabs: **Installed** and **Plugin market**. Installed shows your plugins and **DSH official** components; some official components need **Get** to install first. Pull down or tap refresh at the top right.
 

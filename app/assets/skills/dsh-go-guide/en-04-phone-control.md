@@ -5,7 +5,7 @@ Let DSH read the screen, tap and type to get things done on your phone. Pause or
 ## Turn it on
 
 <!-- nav: commonSettings,hubSettingsPhoneControl -->
-`Settings › Phone control` · [Open](dshgo://open/phone)
+`Settings › Phone control` · [Open](xagent://open/phone)
 
 1. Turn on the switch at the top. The first time, you'll see what's read and where it goes; tap **Agree**. Turning it on or off restarts a running engine, interrupting any reply in progress.
 2. Under **Setup**, tap **Turn on** next to **Accessibility service**, and turn on "DSH Phone Control" in Android's accessibility settings. If the switch won't turn on for a sideloaded app, tap **Accessibility switch disabled?** for brand-specific steps to allow restricted settings.
@@ -111,7 +111,7 @@ Set each app to **Hands off**, **Every step** or **As usual**. Payment, banking 
 ## Lift limits
 
 <!-- nav: commonSettings,hubSettingsPhoneControl,phoneUnlockTitle -->
-`Settings › Phone control › Lift limits` · [Open](dshgo://open/phone-unlocks)
+`Settings › Phone control › Lift limits` · [Open](xagent://open/phone-unlocks)
 
 All three are off by default, and each turns on separately:
 

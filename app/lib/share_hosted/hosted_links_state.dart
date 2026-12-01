@@ -147,7 +147,7 @@ class HostedLinksController extends Notifier<HostedLinksState> {
   void _mark(String id, bool deleting) =>
       _put([for (final l in state.links) l.id == id ? l.copyWith(deleting: deleting) : l]);
 
-  /// Encrypts and uploads [file] (a `.dshgo` file's bytes), keeps the link and
+  /// Encrypts and uploads [file] (a `.xagent` file's bytes), keeps the link and
   /// returns it. Throws [HostedShareException].
   Future<HostedLink> publish(Uint8List file, {required String title, HostedTtl ttl = HostedTtl.fallback}) async {
     final link = await ref.read(hostedShareClientProvider).upload(file, ttl, title: title);

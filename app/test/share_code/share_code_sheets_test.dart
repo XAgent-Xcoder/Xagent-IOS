@@ -159,7 +159,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('share-code-share')));
     await _settle(tester);
-    expect(out.sharedFiles.single, endsWith('.dshgo'));
+    expect(out.sharedFiles.single, endsWith('.xagent'));
 
     await tester.tap(find.byKey(const ValueKey('share-code-gist')));
     await _settle(tester);
@@ -176,7 +176,7 @@ void main() {
     await tester.pump();
     final link = ShareLink.parse(Uri.parse(out.copied.single))!;
     expect(link.isGist, isTrue);
-    expect(net.created.single.$2, 'dsh-go-profile-20261024.dshgo');
+    expect(net.created.single.$2, 'dsh-go-profile-20261024.xagent');
     await _settle(tester);
   });
 

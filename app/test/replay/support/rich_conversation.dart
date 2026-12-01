@@ -139,5 +139,5 @@ ConversationShare richConversation() {
   );
 }
 
-/// The `.dshgo` text of [richConversation], with its picture.
+/// The `.xagent` text of [richConversation], with its picture.
 String richFileText() => encodeConversationFile(richConversation(), [richAsset()]);

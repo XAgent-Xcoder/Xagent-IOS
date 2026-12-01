@@ -11,7 +11,7 @@
 重置和卸载会删除本机数据，排查时不必先用它们。
 
 <!-- nav: commonSettings,phoneEngineDiagnostics -->
-`设置 › 诊断` · [打开](dshgo://open/diagnostics)
+`设置 › 诊断` · [打开](xagent://open/diagnostics)
 
 反馈问题时，在这里导出诊断包，包含版本、设备、有限的引擎日志和已捕获的错误；不是全部系统日志或完整崩溃历史。App 会尝试移除 Key 和令牌，但分享前仍需自己检查。
 
@@ -28,7 +28,7 @@
 ## 切到后台后引擎被关掉，或收不到通知
 
 <!-- nav: commonSettings,phoneEngineKeepAlive -->
-`设置 › 后台运行` · [打开](dshgo://open/background)
+`设置 › 后台运行` · [打开](xagent://open/background)
 
 按指南关闭电池优化、保留「引擎运行中」通知、在最近任务里锁定 App。各品牌限制不同，做完这些仍可能被系统结束。
 
@@ -72,7 +72,7 @@
 ## App 会发送哪些数据
 
 <!-- nav: commonSettings,hubPrivacy,usageStatsTitle -->
-`设置 › 隐私与分享 › 发送匿名使用统计` · [打开](dshgo://open/usage-stats)
+`设置 › 隐私与分享 › 发送匿名使用统计` · [打开](xagent://open/usage-stats)
 
 dsh-go 自身的匿名使用统计默认开启，第一次打开 App 时的欢迎页上就有这个开关；从旧版本升级的，第一次回到首页时会在底部提示一次，可以当场关闭。开启时，每天最多发送一次前几天的匿名统计，只有这些：App 和 Android 版本、CPU 架构、手机品牌和型号（如 `V2405A`，1.0.15 起）、厂商系统及版本（如 OriginOS 5.0，1.0.15 起）、界面语言、本机引擎的启动方式，以及当天发了几条消息、用了几次语音输入、手机操控和生成、分享了几次、装了几个插件。设备之间用一个随机编号区分，每 90 天换一个。
 

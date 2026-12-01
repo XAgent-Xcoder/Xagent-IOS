@@ -24,7 +24,7 @@
 ## Review Focus
 
 1. **五种 local 来源呈现同一引导**（全新安装/旧 local 偏好/删除当前主机/退出远程账号/关自动连接重启）：都进"未选择主机"远程引导，不出现本地安装入口，`ready` 前不闪配对页。→ Task 3（`ios_unselected_host_state_test.dart` 逐来源断言；`forget()` 回落路径含在内）。
-2. **被禁页面不能从任何路径打开**：外链 `dshgo://open/*`、插件 `native_taps`、搜索历史/结果、`HomeShell._openDestination`、直接构造 `LocalInstallPage`。→ Task 1（路由测试）+ Task 4（搜索/目录）+ Task 5（直接构造点）。
+2. **被禁页面不能从任何路径打开**：外链 `xagent://open/*`、插件 `native_taps`、搜索历史/结果、`HomeShell._openDestination`、直接构造 `LocalInstallPage`。→ Task 1（路由测试）+ Task 4（搜索/目录）+ Task 5（直接构造点）。
 3. **远程共用能力不误伤**：引擎参数、模型、权限、插件、诊断、主机管理在 iOS 照常打开。→ Task 1 反向对照断言（`engineParams`/`models`/`remote` 未被拦）。
 4. **Android 零回归**：本机行、安装入口、自动启动、手机操控页照常。→ Task 2/3 的 Android 对照用例 + 既有 `root_gate_autostart_test` 等全绿（Task 7）。
 5. **连接失败 ≠ 未选择主机**：远程主机连接失败时仍显示该主机与重试/切换，不进未选择引导。→ Task 3（failed link 状态用例）。

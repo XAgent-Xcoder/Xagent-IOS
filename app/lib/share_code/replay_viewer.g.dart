@@ -243,11 +243,11 @@ const replayViewerPage = r'''<!doctype html>
 </head>
 <body class="dv-page">
 <div id="dv-root"></div>
-<script type="application/json" id="dshgo-data">__DSHGO_DATA__</script>
+<script type="application/json" id="xagent-data">__DSHGO_DATA__</script>
 <script>// dsh-go conversation viewer (docs/design/share-codes.md). One source,
 // three ways a conversation arrives ([boot]):
 //
-//   - a `.dshgo` file picked or dropped on the landing page (site/share/);
+//   - a `.xagent` file picked or dropped on the landing page (site/share/);
 //   - the app's 「导出为网页」: this script inlined into one self-contained
 //     page with the file in it (app/tool/make_replay_viewer.py →
 //     app/lib/share_code/replay_viewer.g.dart);
@@ -304,7 +304,7 @@ const replayViewerPage = r'''<!doctype html>
       "achieved": "已达成",
       "pickFile": "选择文件",
       "viewChat": "查看对话",
-      "pickHint": "选择或拖入 .dshgo 文件",
+      "pickHint": "选择或拖入 .xagent 文件",
       "fileTooLarge": "文件太大",
       "drop": "松手打开",
       "opening": "正在打开…",
@@ -365,7 +365,7 @@ const replayViewerPage = r'''<!doctype html>
       "achieved": "Achieved",
       "pickFile": "Choose file",
       "viewChat": "View chat",
-      "pickHint": "Choose or drop a .dshgo file",
+      "pickHint": "Choose or drop a .xagent file",
       "fileTooLarge": "File is too large",
       "drop": "Drop to open",
       "opening": "Opening…",
@@ -492,13 +492,13 @@ const replayViewerPage = r'''<!doctype html>
     return json;
   }
 
-  /** A `.dshgo` file's text (or a bare code): {code, kind, name, assets}. */
+  /** A `.xagent` file's text (or a bare code): {code, kind, name, assets}. */
   function readEnvelope(text) {
     var t = String(text).trim();
     if (t.charAt(0) !== '{') return { code: t, assets: null };
     var json;
     try { json = JSON.parse(t); } catch (e) { throw new Error('format'); }
-    if (!json || typeof json.dshgo !== 'number' || typeof json.code !== 'string') throw new Error('format');
+    if (!json || typeof json.xagent !== 'number' || typeof json.code !== 'string') throw new Error('format');
     return {
       code: json.code,
       kind: typeof json.kind === 'string' ? json.kind : null,
@@ -615,7 +615,7 @@ const replayViewerPage = r'''<!doctype html>
     return out;
   }
 
-  /** A conversation from a `.dshgo` file's text (or a bare code). */
+  /** A conversation from a `.xagent` file's text (or a bare code). */
   async function openFile(text, opts) {
     var env = readEnvelope(text);
     var json = await decodeCode(env.code, opts);
@@ -628,7 +628,7 @@ const replayViewerPage = r'''<!doctype html>
 
   var MAGIC = [0x44, 0x53, 0x47, 0x31]; // "DSG1"
 
-  /** The `.dshgo` text inside a hosted blob: `DSG1` + 12-byte IV + AES-GCM
+  /** The `.xagent` text inside a hosted blob: `DSG1` + 12-byte IV + AES-GCM
    *  ciphertext (tag included) of the gzipped file. */
   async function decryptHosted(buffer, keyText) {
     var bytes = new Uint8Array(buffer);
@@ -1227,7 +1227,7 @@ const replayViewerPage = r'''<!doctype html>
       var save = el('button', 'dv-btn dv-secondary', tr('saveChat'));
       save.type = 'button';
       save.addEventListener('click', function () {
-        var url = URL.createObjectURL(new Blob([opts.fileText], { type: 'application/vnd.dshgo+json' }));
+        var url = URL.createObjectURL(new Blob([opts.fileText], { type: 'application/vnd.xagent+json' }));
         var a = el('a');
         a.href = url;
         a.download = fileName(conv.title);
@@ -1747,7 +1747,7 @@ const replayViewerPage = r'''<!doctype html>
 
   function fileName(title) {
     var base = textPrefix(String(title || tr('chat')).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim(), 40) || tr('chat');
-    return base + '.dshgo';
+    return base + '.xagent';
   }
 
   function card(host, heading, text, button) {
@@ -1762,12 +1762,12 @@ const replayViewerPage = r'''<!doctype html>
     return c;
   }
 
-  /** 「查看对话」: pick a `.dshgo` file or drop one anywhere on the page. */
+  /** 「查看对话」: pick a `.xagent` file or drop one anywhere on the page. */
   function opener(host, opts) {
     opts = opts || {};
     var input = el('input');
     input.type = 'file';
-    input.accept = '.dshgo,application/vnd.dshgo+json,application/json';
+    input.accept = '.xagent,application/vnd.xagent+json,application/json';
     input.hidden = true;
     var pick = el('button', 'dv-btn dv-primary', tr('pickFile'));
     pick.type = 'button';
@@ -1819,7 +1819,7 @@ const replayViewerPage = r'''<!doctype html>
    *  a hosted link, or the file opener. */
   async function boot(host) {
     host = host || document.getElementById('dv-root');
-    var data = document.getElementById('dshgo-data');
+    var data = document.getElementById('xagent-data');
     var embedded = data ? data.textContent.trim() : '';
     try {
       // The exported page has the file here; the template's own marker is
@@ -1841,7 +1841,7 @@ const replayViewerPage = r'''<!doctype html>
           assets: hosted.assets,
           fileText: hosted.fileText,
           // The app opens the same link (the key stays in the fragment).
-          appLink: 'dshgo://' + location.host + location.pathname + location.hash
+          appLink: 'xagent://' + location.host + location.pathname + location.hash
         });
         return;
       }

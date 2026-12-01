@@ -1,5 +1,5 @@
 // A conversation file opened with dsh-go (「打开方式」, system share, a
-// dshgo:// link) goes to its replay; anything else still to the importer.
+// xagent:// link) goes to its replay; anything else still to the importer.
 //
 //   flutter test test/replay/open_conversation_test.dart
 
@@ -19,7 +19,7 @@ Future<void> _openFile(WidgetTester tester, String text) async {
   usePhoneView(tester);
   final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('open-conversation')))!;
   addTearDown(() => dir.deleteSync(recursive: true));
-  final file = File('${dir.path}/对话.dshgo')..writeAsStringSync(text);
+  final file = File('${dir.path}/对话.xagent')..writeAsStringSync(text);
   await tester.pumpWidget(
     testApp(
       Builder(
@@ -39,7 +39,7 @@ Future<void> _openFile(WidgetTester tester, String text) async {
 }
 
 void main() {
-  testWidgets('a .dshgo conversation opens its replay, pictures and all', (tester) async {
+  testWidgets('a .xagent conversation opens its replay, pictures and all', (tester) async {
     await _openFile(tester, richFileText());
     expect(find.byType(ReplayPage), findsOneWidget);
     final page = tester.widget<ReplayPage>(find.byType(ReplayPage));

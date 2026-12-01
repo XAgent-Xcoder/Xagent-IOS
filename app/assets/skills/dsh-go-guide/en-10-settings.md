@@ -3,7 +3,7 @@
 Tap the gear at the bottom of the chat list to open Settings; touch and hold it to search right away. The round button beside it opens All features, which ends with shortcuts to settings. In Web mode, tap the app logo and choose **App settings**.
 
 <!-- nav: commonSettings -->
-`Settings` · [Open](dshgo://open/settings)
+`Settings` · [Open](xagent://open/settings)
 
 Settings come in six groups, by what you want to do: AI, Capabilities, Appearance, General, Hosts, and Help and about. Each row that opens a page shows where it stands on the right.
 
@@ -53,7 +53,7 @@ Shows your DeepSeek account or API key and balance; tap it to open your account.
 ## Hosts
 
 - **Local engine** and **Remote host**: see [Engine and remote hosts](03-engine-hosts.md).
-- **Engine parameters**: the current host's engine parameters. **Runtime** has **Subagent**, **Agent loop** and **Command execution**; **Plugins** has **Plugin inventory** and plugins' own settings. [Open](dshgo://open/engine-settings)
+- **Engine parameters**: the current host's engine parameters. **Runtime** has **Subagent**, **Agent loop** and **Command execution**; **Plugins** has **Plugin inventory** and plugins' own settings. [Open](xagent://open/engine-settings)
 
 ## Help and about
 
@@ -71,7 +71,7 @@ Shows your DeepSeek account or API key and balance; tap it to open your account.
 ## Permissions
 
 <!-- nav: commonSettings,featuresPermissions -->
-`Settings › Permissions` · [Open](dshgo://open/permission)
+`Settings › Permissions` · [Open](xagent://open/permission)
 
 - **Current chat**: shown with a chat open; changes that chat only.
 - **Default for new chats**: **Read only**, **Workspace write** or **Full access**. Choosing **Full access** asks **Turn on Full access?** first. On this phone's engine it is what used to be "Auto-run commands": in chats and automations you create in the native interface on this phone's engine, the AI no longer asks before running commands or changing files. Remote hosts, Web mode, Safe mode and existing chats aren't affected. Switching back doesn't change chats created while it was on; change those in the chat's permissions.

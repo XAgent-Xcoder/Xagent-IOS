@@ -38,7 +38,7 @@ HostedLink link(String id, {DateTime? expires, bool deleting = false, String? to
 );
 
 void main() {
-  final file = Uint8List.fromList(utf8.encode('{"dshgo":2,"kind":"conversation"}'));
+  final file = Uint8List.fromList(utf8.encode('{"xagent":2,"kind":"conversation"}'));
 
   (ProviderContainer, FakeHost, MemoryStore) setUpContainer([List<HostedLink> saved = const []]) {
     final host = FakeHost();

@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'hosted_client_test.dart' show FakeHost;
 
 const _channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
-final _file = Uint8List.fromList(utf8.encode('{"dshgo":2,"kind":"conversation"}'));
+final _file = Uint8List.fromList(utf8.encode('{"xagent":2,"kind":"conversation"}'));
 final _old = HostedLink(
   id: 'z000000099',
   key: encodeHostedKey(Uint8List(32)),

@@ -76,7 +76,7 @@ void main() {
       expect(share.entries.whereType<UserEntry>().single.text, sample.text);
       final dir = await Directory.systemTemp.createTemp('conversation-unicode-');
       try {
-        final file = File('${dir.path}/conversation.dshgo');
+        final file = File('${dir.path}/conversation.xagent');
         await file.writeAsString(export.file(share).text, flush: true);
         final text = await file.readAsString();
         final envelope = jsonDecode(text) as Map<String, Object?>;

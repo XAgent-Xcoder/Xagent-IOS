@@ -5,7 +5,7 @@
 // into the app cache first (photos scaled like the composer's own picker).
 //
 // Where a share goes is decided in lib/ui/shell/system_entry_host.dart: a
-// lone `.dshgo` file or a share link to the share-code importer, a hosted
+// lone `.xagent` file or a share link to the share-code importer, a hosted
 // conversation link to its replay, everything else into a new conversation's
 // composer (lib/state/compose_inbox.dart).
 
@@ -58,7 +58,7 @@ class IncomingShare {
 
   bool get isEmpty => (text == null || text!.trim().isEmpty) && files.isEmpty && skipped.isEmpty;
 
-  /// A lone `.dshgo` file: imported, not chatted about.
+  /// A lone `.xagent` file: imported, not chatted about.
   SharedFile? get shareCodeFile =>
       files.length == 1 && skipped.isEmpty && files.single.isShareCode ? files.single : null;
 

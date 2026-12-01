@@ -59,7 +59,7 @@ class FakeHost {
 }
 
 void main() {
-  final file = Uint8List.fromList(utf8.encode('{"dshgo":2,"kind":"conversation","name":"修复登录"}'));
+  final file = Uint8List.fromList(utf8.encode('{"xagent":2,"kind":"conversation","name":"修复登录"}'));
   final now = DateTime.utc(2026, 10, 25, 8);
 
   test('upload: only ciphertext leaves, and the link opens it', () async {

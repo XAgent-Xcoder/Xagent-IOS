@@ -381,7 +381,7 @@ void main() {
     final code = encodeShareCode(share);
     final id = await net.createGist(
       token: 'good',
-      fileName: 'x.dshgo',
+      fileName: 'x.xagent',
       content: encodeShareFile(share, code: code),
     );
     final sum = code.split('.').last;

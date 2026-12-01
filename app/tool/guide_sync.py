@@ -16,7 +16,7 @@ manifest.json mapping each file back to its place. Rules for the pages:
   (app/lib/l10n/parts/*_<locale>.arb); a `›` without that line fails.
 - **Bold** is for UI text only: each must be a label of that locale, from the
   ARB or the Android string resources.
-- Relative links resolve; `dshgo://open/<id>` names a page or a row a link
+- Relative links resolve; `xagent://open/<id>` names a page or a row a link
   may open: app/lib/links/page_links.dart and the settings index
   (app/lib/ui/settings/index/spots.dart).
 - Chinese pages say 对话, never 会话, and never 实验.
@@ -141,8 +141,8 @@ def check_links(path: Path, guide: Path, ids: set[str]) -> list[str]:
     errors: list[str] = []
     for i, line in enumerate(path.read_text(encoding='utf-8').splitlines()):
         for target in LINK.findall(line):
-            if target.startswith('dshgo://'):
-                page = re.fullmatch(r'dshgo://open/([a-z0-9-]+)', target)
+            if target.startswith('xagent://'):
+                page = re.fullmatch(r'xagent://open/([a-z0-9-]+)', target)
                 if not page or page[1] not in ids:
                     errors.append(f'{name}:{i + 1}: {target} is not a page link the app opens')
             elif not re.match(r'(https?|mailto):', target):

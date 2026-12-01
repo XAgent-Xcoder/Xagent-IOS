@@ -42,7 +42,7 @@ iOS 版是纯远程客户端，本地 DSH（PRoot）在 iOS 上不可能运行�
 1. **统一能力判断**（评估 5.1）：新增 `localEngineSupportedProvider`（默认 `!isIos`）与 `phoneControlSupportedProvider`（默认 `!isIos`，独立开关）于 `lib/state/platform_state.dart`。菜单、搜索、路由、操作入口共用，替代散落的 `isIosProvider` 直读（现有三处门禁一并换成能力判断）。
 2. **展示与访问同拦**（评估 5.2）：
    - 展示层：评估 §3 的 12 个入口逐个隐藏/替换（切换器本机行、标识、返回本机、聊天/抽屉空状态、本机网页、隐私页 OCR 区块、诊断跳转、搜索过滤、全部功能目录）。
-   - 访问层：在 `settingsPageForLink` / `pageForId` 的**单一汇聚点**加能力门禁——被禁页面 id 解析为 null 或返回统一"不可用"占位，覆盖外链 `dshgo://open/*`、插件 `native_taps`、搜索历史、`HomeShell._openDestination`、直接构造 `LocalInstallPage` 的调用点。
+   - 访问层：在 `settingsPageForLink` / `pageForId` 的**单一汇聚点**加能力门禁——被禁页面 id 解析为 null 或返回统一"不可用"占位，覆盖外链 `xagent://open/*`、插件 `native_taps`、搜索历史、`HomeShell._openDestination`、直接构造 `LocalInstallPage` 的调用点。
    - 操作层：`openLocalInstall`、`EngineControl.ensureStarted`（已有）、`RuntimeBridge` 的 install/start/reset 等入口 iOS 时明确失败（不静默），复用既有错误码风格。
 3. **统一未选择主机状态**（评估 §4 规则原样采纳）：等 `ActiveHostController.ready` 再判定；iOS 且 local → 显示"未选择主机"标识 + 远程连接引导（添加/登录/配对入口，不强制扫码）；保留设置入口；连接失败仍显示该远程主机可重试/切换；删除主机/退出账号回到同一未连接状态；原生与网页首页同规则；关自动连接不擅自连接。
 4. **状态层补充**（本设计新增，评估未列）：`host.isLocal` 在 13 个非 UI 文件（`bots_state`、`notify_state`、`pet_signals`、`phone_turn_end`、`phone_skill_use`、`companion_signals`、`plugin_reload`、`artifact_files`、`share_code`×3、`connection_state` 等）分支会驱动本地引擎连接/监听。iOS 上这些分支不得触发本地通道调用。处理方式逐点判断：优先在连接汇聚点（`connection_state` 对 local 主机的连接建立）单点短路，其余按调用链自然熄灭；确实无法单点的才逐处加能力判断，并在计划里逐个列明谁置位谁清除。

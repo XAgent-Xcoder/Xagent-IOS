@@ -102,7 +102,7 @@ void main() {
       ('another version', 'https://agent.xcodex.vip/pair#v2.$ticket'),
       ('a non-canonical ticket', 'https://agent.xcodex.vip/pair#v1.${ticket.substring(0, 42)}B'),
       ('a short ticket', 'https://agent.xcodex.vip/pair#v1.${ticket.substring(1)}'),
-      ('another scheme', 'dshgo://pair#v1.$ticket'),
+      ('another scheme', 'xagent://pair#v1.$ticket'),
       ('no host', 'https:///pair#v1.$ticket'),
       ('no authority', 'https:/pair#v1.$ticket'),
       ('plain text', 'hello'),

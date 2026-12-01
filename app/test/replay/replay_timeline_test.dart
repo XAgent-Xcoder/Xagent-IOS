@@ -159,7 +159,7 @@ void main() {
     final dir = Platform.environment['WRITE_PREVIEW'];
     if (dir != null && dir.isNotEmpty) {
       Directory(dir).createSync(recursive: true);
-      File('$dir/修复登录重复提交.dshgo').writeAsStringSync(text);
+      File('$dir/修复登录重复提交.xagent').writeAsStringSync(text);
       File('$dir/修复登录重复提交.html').writeAsStringSync(html);
     }
   });

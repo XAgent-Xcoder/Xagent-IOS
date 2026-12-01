@@ -3,7 +3,7 @@ cases = [
   ('hello', 'L'),
   ('https://github.com/ccch1mneyyy/dsh-go', 'M'),
   ('https://github.com/ccch1mneyyy/dsh-go', 'H'),
-  ('https://qm.qq.com/q/dshgo?from=app', 'Q'),
+  ('https://qm.qq.com/q/xagent?from=app', 'Q'),
   ('把 DSH 装进口袋：dsh-go 社区交流群', 'M'),
   ('https://www.npmjs.com/package/@deepseek-ai/dsh-plugin-example-with-a-longer-name?activeTab=readme', 'M'),
   ('x' * 180, 'M'),
@@ -14,7 +14,7 @@ cases = [
   ('Z' * 1800, 'L'),
   ('m' * 1500, 'M'),
   ('k' * 1250, 'H'),
-  ('https://t.me/dshgo', 'H'),
+  ('https://t.me/xagent', 'H'),
 ]
 out = []
 for text, level in cases:

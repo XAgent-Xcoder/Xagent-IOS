@@ -207,16 +207,16 @@ void main() {
 
   testWidgets('a lone share-code file goes to the importer, not to a chat', (tester) async {
     natives(tester);
-    final code = cached('读书笔记.dshgo', utf8.encode('{"dshgo":1}'));
+    final code = cached('读书笔记.xagent', utf8.encode('{"xagent":1}'));
     final container = await _pump(tester, ChatHarness(session: 's1'));
     final opened = <Uri>[];
-    container.read(linkRouterProvider).registerFileHandler('dshgo', (uri) async {
+    container.read(linkRouterProvider).registerFileHandler('xagent', (uri) async {
       opened.add(uri);
       return true;
     });
     await _shares.push({
       'files': [
-        {'path': code.path, 'name': '读书笔记.dshgo', 'mime': 'application/octet-stream'},
+        {'path': code.path, 'name': '读书笔记.xagent', 'mime': 'application/octet-stream'},
       ],
     });
     await _settle(tester, () => opened.isNotEmpty);
