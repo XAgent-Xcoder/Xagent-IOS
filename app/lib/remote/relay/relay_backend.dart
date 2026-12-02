@@ -444,7 +444,16 @@ class RelayHostLink implements HostLink, NetworkInspectableHostLink {
     if (_status.phase == HostLinkPhase.connected) {
       // The tunnel's health check would notice a dead network only later.
       final client = _client;
-      if (client != null) unawaited(backend.probe(client).then((_) {}, onError: (_) {}));
+      if (client != null) {
+        unawaited(
+          backend.probe(client).then(
+            (healthy) => activeRecoveryTrace
+                ?.record(RecoveryPoint.t1ProbeEnd, detail: healthy ? 'reused' : 'budget-expired'),
+            onError: (_) =>
+                activeRecoveryTrace?.record(RecoveryPoint.t1ProbeEnd, detail: 'probe-error'),
+          ),
+        );
+      }
     } else if (_status.phase == HostLinkPhase.reconnecting) {
       // Cut the wait short: our retry loop's, the relay client's own, or
       // connect afresh when that client is gone.

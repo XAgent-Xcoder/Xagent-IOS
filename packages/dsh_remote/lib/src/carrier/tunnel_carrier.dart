@@ -169,6 +169,20 @@ class RemoteHostSession {
   final RemoteNetworkDiagnostics? networkDiagnostics;
   final Future<RemoteNetworkDiagnostics> Function()? inspectNetwork;
 
+  /// The health probe in flight for this session. Concurrent probes for the
+  /// same session share one `harness.transport.describe`; because it is keyed
+  /// on the session, a probe that outlives the session (a reconnect) cannot
+  /// block a probe for the new one. See [RemoteTunnelCarrier.probe].
+  Future<bool>? activeProbe;
+
+  /// Budgeted views of [activeProbe], keyed on the timeout. Two callers with
+  /// the same budget get the same (identical) Future; a caller with a shorter
+  /// budget resolves `false` (not confirmed healthy → rebuild) at its own
+  /// deadline without waiting the first caller's natural health timeout out.
+  /// Every view rides the one shared RPC — a budget resolving `false` never
+  /// cancels the underlying describe.
+  final Map<Duration, Future<bool>> _budgetedProbes = {};
+
   bool get supportsTransfer => capabilities.contains('harness.remote.transfer.v1');
   bool get supportsStreamTransfer => capabilities.contains('harness.remote.stream.transfer.v1');
 
@@ -227,7 +241,6 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
   RemoteHostSession? _session;
   Future<RemoteHostSession>? _opening;
   Timer? _health;
-  Future<bool>? _probing;
   bool _closed = false;
   RemoteFailure? _lastFailure;
   final StreamController<RemoteFailure> _failures = StreamController.broadcast();
@@ -400,10 +413,43 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
   }
 
   /// Checks an established tunnel now; simultaneous checks share one RPC.
+  ///
+  /// The in-flight RPC is keyed on the session ([RemoteHostSession.activeProbe]),
+  /// not on a carrier-wide field: a probe still in flight when a reconnect
+  /// retires the session cannot block a probe for the new session. A caller
+  /// that passes [timeout] gets a budgeted view of the shared RPC: it resolves
+  /// `false` (not confirmed healthy → the caller claims the rebuild) at its own
+  /// deadline without waiting the first caller's natural health timeout out,
+  /// and without canceling the underlying describe. Two callers with the same
+  /// budget share one identical Future.
   Future<bool> probe({Duration? timeout}) {
     final session = _session;
     if (session == null) return Future.value(true);
-    return _probing ??= _check(session, timeout ?? healthTimeout).whenComplete(() => _probing = null);
+    final inFlight = session.activeProbe ??=
+        _check(session, healthTimeout).whenComplete(() {
+          session.activeProbe = null;
+          session._budgetedProbes.clear();
+        });
+    if (timeout == null) return inFlight;
+    return session._budgetedProbes[timeout] ??= () {
+      final winner = Completer<bool>();
+      inFlight.then((healthy) {
+        if (!winner.isCompleted) winner.complete(healthy);
+      }, onError: (Object e) {
+        if (!winner.isCompleted) winner.completeError(e);
+      });
+      Timer(timeout, () {
+        if (winner.isCompleted) return; // the Host answered first; the budget is moot
+        // Budget expired while the Host stayed silent. The caller (the
+        // foreground kick, the ssh bootstrap) does not act on the returned
+        // value — it relies on the probe to drop the channel. Close only the
+        // session that is still current; a stale budget that lands after a
+        // reconnect is a no-op, so it cannot kill the new session.
+        if (_session == session) _closeSession(session);
+        winner.complete(false);
+      });
+      return winner.future;
+    }();
   }
 
   Future<bool> _check(RemoteHostSession session, Duration timeout) async {
