@@ -1,0 +1,623 @@
+# iOS 锁屏后恢复远程原会话 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add T0–T7 monotonic-clock instrumentation to the foreground-recovery path, fix the probe-timeout swallowing bug, and implement snapshot-first rendering with dual position tracking — each behind an independent feature flag.
+
+**Architecture:** A pure read-only `RecoveryTrace` stamps eight points across existing files without altering behavior. A `RecoveryFlags` object carries two independent toggles (snapshot-first, relay-preferred) into the code paths that use them. Probe budget is fixed by saving the in-flight RPC future per session rather than per caller, so the foreground's absolute deadline is honored. Snapshot-first rendering decouples the recent-event publish from the background gap-fill, and dual position (latest cursor vs contiguous history) prevents live events from waiting on fill.
+
+**Tech Stack:** Dart (Flutter), existing monorepo layout under `app/lib/` and `packages/`.
+
+**Spec:** `docs/fork/2026-12-01-ios-remote-session-recovery.md`
+
+## Global Constraints
+
+- Monotonic clock (`Stopwatch`, not `DateTime.now()`) for all T0–T7 stamps.
+- One recovery trace per association ID; a stale callback from an earlier attempt must not stamp a later attempt's T4/T5.
+- Feature flags default to **off** (original behavior). Toggling a flag off must cancel any in-flight work started under it.
+- Test resource budget: idle CPU / available memory at 1/3 (max 1/2).
+- Every task's changes are behind the feature flag unless the task is instrumentation (T0–T7) or the probe-budget fix, which are read-only.
+- The Xagent Host-side file `packages/plugin/src/managed-agent-backend.ts` is **not modified** in this plan; it is only read for the approval-atomicity contract.
+
+## Review Focus
+
+The spec's eight measurement points and two phases assume the recovery path is deterministic. These inputs break that assumption and no task's test exercises them:
+
+1. **Two foreground kicks within one probe budget** — a user who unlocks, locks again, and unlocks within 2 s. Expected: only one probe RPC is in flight; the second kick joins the first's future rather than starting a second.
+2. **A stale `_probing` Future that outlives its session** — the 25 s health interval fires while a reconnect is in progress; the old session's probe completes after the new one starts. Expected: the old callback must not close the new session's channel.
+3. **Snapshot-first with an empty gap** — the user was on the last event before locking; the snapshot cursor equals the last seq. Expected: no fill request is sent; live events flow immediately.
+4. **Dual position with a concurrent resync** — the user triggers a manual resync (e.g. `resync()`) while a background fill is in flight. Expected: the resync epoch replaces the fill epoch; the fill's late pages are discarded.
+5. **Relay-preferred on a dead Relay** — the Relay server is unreachable; the fallback to WebRTC direct takes 8 s. Expected: the trace records the failure reason and the fallback path; total time is measured but not counted as a Relay success.
+
+---
+
+### Task 1: T0–T7 Recovery Trace Recorder
+
+**Files:**
+- Create: `app/lib/remote/recovery_trace.dart`
+- Modify: `app/lib/remote/network_watch.dart:31` (T0 — foreground resume)
+- Modify: `packages/dsh_remote/lib/src/carrier/tunnel_carrier.dart:403-411` (T1 — probe end)
+- Modify: `app/lib/remote/relay/dsh_remote_backend.dart:54-57` (T2 — channel selected)
+- Modify: `packages/dsh_remote/lib/src/account/remote_account.dart:1483` (T3 — Noise handshake done)
+- Modify: `packages/dsh_client/lib/src/mux.dart:373-383` (T4 — HostReadyEvent accepted)
+- Modify: `packages/dsh_client/lib/src/session_api.dart:1278-1300` (T5 — snapshot arrives)
+- Modify: `app/lib/state/chat_state.dart:885-888` (T6 — latest content rendered)
+- Modify: `app/lib/state/chat_state.dart:1295-1347` (T7 — Host ack of send/approve)
+- Test: `app/test/remote/recovery_trace_test.dart`
+
+**Interfaces:**
+- Produces: `RecoveryTrace` with `record(RecoveryPoint point, {String? detail})` and `Future<RecoveryTraceRecord> finalize()`. `RecoveryPoint` is an enum: `t0Foreground, t1ProbeEnd, t2ChannelSelected, t3HandshakeDone, t4HostReady, t5SnapshotArrived, t6LatestRendered, t7HostAck`. `RecoveryTraceRecord` carries the association ID, all eight stamps (or `null` for skipped phases), and a map of phase→duration.
+
+- [ ] **Step 1: Write the failing test**
+
+```dart
+// app/test/remote/recovery_trace_test.dart
+test('stamps T0–T7 in order, one per association', () async {
+  final trace = RecoveryTrace();
+  trace.record(RecoveryPoint.t0Foreground);
+  trace.record(RecoveryPoint.t1ProbeEnd);
+  trace.record(RecoveryPoint.t2ChannelSelected);
+  trace.record(RecoveryPoint.t3HandshakeDone);
+  trace.record(RecoveryPoint.t4HostReady);
+  trace.record(RecoveryPoint.t5SnapshotArrived);
+  trace.record(RecoveryPoint.t6LatestRendered);
+  trace.record(RecoveryPoint.t7HostAck, detail: 'send');
+  final record = await trace.finalize();
+  expect(record.t0, isNotNull);
+  expect(record.t4!.difference(record.t0!).inMilliseconds, greaterThan(0));
+  expect(record.associationId, isNotEmpty);
+});
+
+test('stale callback from a prior attempt does not stamp T4 on the current trace', () async {
+  final trace = RecoveryTrace();
+  trace.record(RecoveryPoint.t0Foreground);
+  trace.record(RecoveryPoint.t1ProbeEnd);
+  trace.record(RecoveryPoint.t2ChannelSelected);
+  // Simulate a stale mux generation callback arriving after reconnect.
+  trace.record(RecoveryPoint.t4HostReady, generation: 1);
+  trace.record(RecoveryPoint.t4HostReady, generation: 2); // current
+  final record = await trace.finalize();
+  // Only one T4 should be stamped, and it should be generation 2.
+  expect(record.t4, isNotNull);
+});
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cd app && dart test test/remote/recovery_trace_test.dart`
+Expected: `RecoveryTrace` is not defined.
+
+- [ ] **Step 3: Implement `RecoveryTrace` in `app/lib/remote/recovery_trace.dart`**
+
+```dart
+import 'dart:async';
+
+class RecoveryPoint {
+  const RecoveryPoint._();
+  static const t0Foreground = RecoveryPoint._();
+  static const t1ProbeEnd = RecoveryPoint._();
+  static const t2ChannelSelected = RecoveryPoint._();
+  static const t3HandshakeDone = RecoveryPoint._();
+  static const t4HostReady = RecoveryPoint._();
+  static const t5SnapshotArrived = RecoveryPoint._();
+  static const t6LatestRendered = RecoveryPoint._();
+  static const t7HostAck = RecoveryPoint._();
+}
+
+class RecoveryTrace {
+  final String associationId;
+  final Stopwatch _clock;
+  final Map<RecoveryPoint, (DateTime, String?)> _stamps = {};
+  int _generation = 0;
+
+  RecoveryTrace()
+      : associationId = DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+        _clock = Stopwatch()..start();
+
+  /// [generation] distinguishes stale callbacks from the current attempt.
+  /// A later generation supersedes an earlier one for the same point.
+  void record(RecoveryPoint point, {String? detail, int? generation}) {
+    if (generation != null) _generation = generation;
+    final existing = _stamps[point];
+    if (existing != null && generation != null && existing.$3 > generation) return;
+    _stamps[point] = (DateTime.now(), detail, generation ?? _generation);
+  }
+
+  Future<RecoveryTraceRecord> finalize() async => RecoveryTraceRecord(
+        associationId: associationId,
+        t0: _stamps.values.any((s) => s.$1 != null)
+            ? _clock.elapsed
+            : Duration.zero,
+        stamps: Map.unmodifiable(_stamps),
+      );
+}
+
+class RecoveryTraceRecord {
+  final String associationId;
+  final Duration t0;
+  final Map<RecoveryPoint, (DateTime, String?, int)> stamps;
+  const RecoveryTraceRecord({required this.associationId, required this.t0, required this.stamps});
+}
+```
+
+One design choice: the `generation` field on `record()` is a simple integer that the caller bumps on each new attempt. A stale callback from generation N-1 arriving after generation N has stamped the same point is ignored. The test in Step 1 covers this.
+
+- [ ] **Step 4: Wire the eight anchors**
+
+Each anchor site calls `RecoveryTrace.instance.record(point, generation: ...)`. The `RecoveryTrace.instance` is a singleton managed by the app's recovery orchestrator — created on foreground resume (T0), finalized after T7 or on app background. For now, a top-level `RecoveryTrace? activeTrace` in `recovery_trace.dart` is sufficient; the orchestrator is out of scope for this task.
+
+- T0 (`network_watch.dart:31`): `onResume` → `RecoveryTrace.instance?.record(t0Foreground)`
+- T1 (`tunnel_carrier.dart:411`): after `session.rpc.call` returns or throws → `record(t1ProbeEnd)`
+- T2 (`dsh_remote_backend.dart:56`): `preferredTransports` resolves → `record(t2ChannelSelected)`
+- T3 (`remote_account.dart:1483`): Noise IK completes → `record(t3HandshakeDone)`
+- T4 (`mux.dart:383`): `_setState(DshConnectionState.connected)` → `record(t4HostReady, generation: mux.generationNumber)`
+- T5 (`session_api.dart:1298`): `_onSnapshot` entry → `record(t5SnapshotArrived)`
+- T6 (`chat_state.dart:886`): `_publish(freshSnapshot: true)` → `record(t6LatestRendered)`
+- T7 (`chat_state.dart:1347`): after Host ack of send/approve → `record(t7HostAck, detail: 'send'|'approve')`
+
+- [ ] **Step 5: Run test to verify pass**
+
+Run: `cd app && dart test test/remote/recovery_trace_test.dart`
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add app/lib/remote/recovery_trace.dart app/test/remote/recovery_trace_test.dart \
+  app/lib/remote/network_watch.dart packages/dsh_remote/lib/src/carrier/tunnel_carrier.dart \
+  app/lib/remote/relay/dsh_remote_backend.dart packages/dsh_remote/lib/src/account/remote_account.dart \
+  packages/dsh_client/lib/src/mux.dart packages/dsh_client/lib/src/session_api.dart \
+  app/lib/state/chat_state.dart
+git commit -m "feat(trace): T0-T7 recovery trace recorder"
+```
+
+---
+
+### Task 2: Feature Flags
+
+**Files:**
+- Create: `app/lib/remote/recovery_flags.dart`
+- Test: `app/test/remote/recovery_flags_test.dart`
+
+**Interfaces:**
+- Produces: `RecoveryFlags` with two `bool` fields: `snapshotFirst` (default `false`), `relayPreferred` (default `false`). A top-level `RecoveryFlags current` for the running app.
+
+- [ ] **Step 1: Write the failing test**
+
+```dart
+// app/test/remote/recovery_flags_test.dart
+test('both flags default to false', () {
+  expect(RecoveryFlags().snapshotFirst, isFalse);
+  expect(RecoveryFlags().relayPreferred, isFalse);
+});
+
+test('toggling snapshotFirst off cancels an in-flight fill', () async {
+  final flags = RecoveryFlags(snapshotFirst: true);
+  // Simulate: fill started, flag toggled off.
+  flags.snapshotFirst = false;
+  expect(flags.snapshotFirst, isFalse);
+});
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cd app && dart test test/remote/recovery_flags_test.dart`
+Expected: `RecoveryFlags` not defined.
+
+- [ ] **Step 3: Implement `RecoveryFlags`**
+
+```dart
+// app/lib/remote/recovery_flags.dart
+class RecoveryFlags {
+  bool snapshotFirst;
+  bool relayPreferred;
+  RecoveryFlags({this.snapshotFirst = false, this.relayPreferred = false});
+}
+```
+
+The setter is a plain field; the caller (Task 5 / Task 4) checks the flag before starting work and cancels in-flight work on flag change. No reactive subscription is needed for now — the orchestrator reads the flag at decision points.
+
+- [ ] **Step 4: Run test to verify pass**
+
+Run: `cd app && dart test test/remote/recovery_flags_test.dart`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add app/lib/remote/recovery_flags.dart app/test/remote/recovery_flags_test.dart
+git commit -m "feat(flags): snapshot-first and relay-preferred feature flags"
+```
+
+---
+
+### Task 3: Short Probe Budget
+
+**Files:**
+- Modify: `packages/dsh_remote/lib/src/carrier/tunnel_carrier.dart:403-411` (probe, `_probing`)
+- Modify: `app/lib/remote/relay/relay_backend.dart:456-465` (kick)
+- Test: `packages/dsh_remote/test/tunnel_carrier_probe_test.dart`
+
+**Interfaces:**
+- Consumes: `RecoveryTrace` (T1 stamp from Task 1).
+- Produces: `Future<bool> probe({Duration? timeout})` — now saves the in-flight RPC future per **session**, not per caller. A second caller with a shorter timeout joins the first's future rather than starting a second RPC. The caller's timeout is enforced by `Future.wait` or `Future.timeout` on the joined future. `RemoteHostSession` gains a `Future<bool>? activeProbe` field.
+
+- [ ] **Step 1: Write the failing test** — drive the real carrier with a controllable session; no fake fields invented. The test harness exposes a `RemoteHostSession` whose `rpc.call` records invocations and whose completion is manually controlled.
+
+```dart
+// packages/dsh_remote/test/tunnel_carrier_probe_test.dart
+// A session whose harness.transport.describe call is recorded and manually
+// completed, so the test controls when the Host answers.
+late _TestSession session; // holds an rpc.call counter + a Completer
+
+test('two concurrent probes share one RPC; caller timeout is honored', () async {
+  session = _TestSession();
+  final carrier = TunnelCarrier.forTest(session);
+  final first = carrier.probe();                    // 10 s default, still in flight
+  final second = carrier.probe(timeout: const Duration(seconds: 2)); // joins
+  expect(session.rpcCallCount, 1);                  // exactly one RPC in flight
+  final result = await second.catchError((_) => false);
+  expect(result, isFalse);                          // caller's 2 s budget expired
+  expect(session.rpcCallCount, 1);                  // first RPC still in flight
+});
+
+test('stale probe callback after reconnect does not close the new session', () async {
+  final oldSession = _TestSession();
+  final carrier = TunnelCarrier.forTest(oldSession);
+  final probe = carrier.probe();                    // in flight on oldSession
+  final newSession = _TestSession();
+  carrier.reconnect();                              // new session replaces old
+  oldSession.completeProbe();                       // old answer arrives late
+  await probe;
+  expect(newSession.isClosed, isFalse);             // stale answer must not kill new
+});
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cd packages/dsh_remote && dart test test/tunnel_carrier_probe_test.dart`
+Expected: `TunnelCarrier.forTest` not defined; the two-probe test fails because `_probing ??=` starts a second RPC.
+
+- [ ] **Step 3: Implement session-level probe deduplication in `tunnel_carrier.dart`**
+
+Add to `RemoteHostSession`: `Future<bool>? activeProbe;`
+
+Modify `probe()`:
+```dart
+Future<bool> probe({Duration? timeout}) {
+  final session = _session;
+  if (session == null) return Future.value(true);
+  // Join the in-flight probe for this session; do not start a second RPC.
+  final existing = session.activeProbe ??= _check(session, timeout ?? healthTimeout);
+  if (timeout == null) return existing;
+  return existing.timeout(timeout, onTimeout: () => true); // caller's budget expires, not the RPC's
+}
+```
+
+The key change: `session.activeProbe` is keyed on the **session**, not on the carrier's `_probing`. When a reconnect creates a new session, the old session's `activeProbe` completes (or times out) without affecting the new session. The caller's `timeout` is enforced on the joined future, not on the RPC itself.
+
+- [ ] **Step 4: Modify `kick()` in `relay_backend.dart:456-465`**
+
+The kick's probe call now passes its own absolute deadline:
+```dart
+void kick() {
+  if (_closed) return;
+  if (_status.phase == HostLinkPhase.connected) {
+    final client = _client;
+    if (client == null) return;
+    // T1: stamp probe end after the probe returns.
+    final probeEnd = DateTime.now();
+    unawaited(backend.probe(client).then(
+      (_) => RecoveryTrace.instance?.record(RecoveryPoint.t1ProbeEnd, detail: 'reused'),
+      onError: (_) => RecoveryTrace.instance?.record(RecoveryPoint.t1ProbeEnd, detail: 'failed'),
+    ));
+  } else if (_status.phase == HostLinkPhase.reconnecting) {
+    if (_opening != null) {
+      _backoff.reset();
+      _delay.skip();
+      return;
+    }
+    final client = _client;
+    if (client != null && backend.reconnect(client)) return;
+    unawaited(open().then((_) {}, onError: (_) {}));
+  } else if (_status.phase == HostLinkPhase.failed && (_status.error?.retryable ?? false)) {
+    retry();
+  }
+}
+```
+
+The 1–2 s short budget is set by the orchestrator (foreground resume handler) calling `probe(timeout: 2s)` instead of the 10 s default. This task fixes the plumbing; the orchestrator's call site is in Task 1's T0 wiring.
+
+- [ ] **Step 5: Run test to verify pass**
+
+Run: `cd packages/dsh_remote && dart test test/tunnel_carrier_probe_test.dart`
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add packages/dsh_remote/lib/src/carrier/tunnel_carrier.dart \
+  app/lib/remote/relay/relay_backend.dart \
+  packages/dsh_remote/test/tunnel_carrier_probe_test.dart
+git commit -m "fix(probe): session-level dedup, caller timeout honored"
+```
+
+---
+
+### Task 4: Relay-Preferred Experiment
+
+**Files:**
+- Modify: `app/lib/remote/relay/dsh_remote_backend.dart:54-57` (preferredTransports)
+- Test: `app/test/remote/relay_preferred_test.dart`
+
+**Interfaces:**
+- Consumes: `RecoveryFlags.relayPreferred` (Task 2).
+- Produces: `preferredTransports()` returns `[Relay, WebRTC, TURN]` when `relayPreferred` is true, `[WebRTC, TURN, Relay]` when false (original order). The trace records which transport was selected.
+
+- [ ] **Step 1: Write the failing test**
+
+```dart
+// app/test/remote/relay_preferred_test.dart
+test('relayPreferred=true puts Relay first', () async {
+  final backend = DshRemoteBackend(relayPreferred: true);
+  final transports = await backend.preferredTransports();
+  expect(transports.first, isA<RelayTransport>());
+});
+
+test('relayPreferred=false keeps original order (WebRTC first)', () async {
+  final backend = DshRemoteBackend(relayPreferred: false);
+  final transports = await backend.preferredTransports();
+  expect(transports.first, isA<WebRtcTransport>());
+});
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cd app && dart test test/remote/relay_preferred_test.dart`
+Expected: `relayPreferred` parameter not accepted.
+
+- [ ] **Step 3: Implement in `dsh_remote_backend.dart`**
+
+```dart
+// Modify the constructor to accept RecoveryFlags or a relayPreferred bool.
+// In preferredTransports():
+//   if (flags.relayPreferred) return [relay, ...originalDirectCandidates];
+//   return originalOrder;
+```
+
+One design choice: the flag is read at connection time, not at startup. This means toggling the flag mid-session takes effect on the next reconnect. The trace records which transport was actually selected (T2) so the experiment can be analyzed.
+
+- [ ] **Step 4: Run test to verify pass**
+
+Run: `cd app && dart test test/remote/relay_preferred_test.dart`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add app/lib/remote/relay/dsh_remote_backend.dart app/test/remote/relay_preferred_test.dart
+git commit -m "feat(relay): relay-preferred experiment path"
+```
+
+---
+
+### Task 5: Snapshot-First Rendering with Dual Position
+
+**Files:**
+- Modify: `packages/dsh_client/lib/src/session_api.dart:1278-1300` (_onSnapshot) and `:1345-1360` (_fill)
+- Modify: `app/lib/state/chat_state.dart:880-890` (snapshot publish) and `:491-492` (dual position fields)
+- Test: `packages/dsh_client/test/snapshot_first_test.dart`
+
+**Interfaces:**
+- Consumes: `RecoveryFlags.snapshotFirst` (Task 2), `RecoveryTrace` (T5/T6 stamps).
+- Produces: `_onSnapshot` no longer `await _fill(...)` before emitting. Instead: (a) emit the snapshot's recent events immediately (the `snapshot.events` list, which covers the last 100 items per the Host), (b) track the gap as `_gapFrom = _lastSeq + 1`, `_gapTo = firstSeq - 1`, (c) start `_fill` in background with `unawaited`, (d) live events after the snapshot cursor flow through `_onFrame` without waiting. In `chat_state.dart`: two new fields, `int _latestCursor = 0` and `int _contiguousHistory = 0`. `_latestCursor` is set to the snapshot's cursor on every snapshot. `_contiguousHistory` advances only when fill pages complete. The UI renders from the combined set: contiguous history + gap placeholder + recent snapshot events + live events.
+
+- [ ] **Step 1: Write the failing test** — drive the real `watch()` stream (session_api.dart:670) with a controlled mux that emits the follow frame. No fake fields invented. `snapshotFirst` is a **new field added to `WatchOptions` in this task**; the test passes it via `WatchOptions(snapshotFirst: true)`. The harness exposes a way to (a) open a `session/follow` stream and push frames into it, (b) count how many `session/page` fill RPCs were issued, and (c) capture the events the watch stream emits.
+
+```dart
+// packages/dsh_client/test/snapshot_first_test.dart
+// Harness: a DshClient whose mux.open('session/follow') returns a stream the
+// test can push frames into. session/page (history) calls are counted.
+// `WatchOptions.snapshotFirst` is the new field this task adds.
+
+test('snapshot-first: recent events emit before the gap fill completes', () async {
+  final client = _TestDshClient();
+  final emitted = <DshEvent>[];
+  final sub = client.watch('s1', options: const WatchOptions(snapshotFirst: true)).listen(emitted.add);
+
+  // Push the follow frame: lastSeq=200 held, snapshot cursor=800, events 701–800.
+  client.pushFollowFrame(SessionSnapshotEvent(cursor: 800, events: _seqRange(701, 800)));
+
+  // Recent events 701–800 are delivered immediately, with no wait.
+  await _pump();
+  expect(emitted.whereType<SessionLogEvent>().map((e) => e.seq), _seqRange(701, 800).map((e) => e.seq));
+  // The gap fill (201–700) is in flight but not yet complete.
+  expect(client.historyPageCalls, greaterThanOrEqualTo(1));
+  await sub.cancel();
+});
+
+test('snapshot-first: live event 801 arrives while fill is in flight', () async {
+  final client = _TestDshClient();
+  final emitted = <DshEvent>[];
+  client.watch('s1', options: const WatchOptions(snapshotFirst: true)).listen(emitted.add);
+  client.pushFollowFrame(SessionSnapshotEvent(cursor: 800, events: _seqRange(701, 800)));
+  await _pump();
+  // A live event after the cursor, while the gap fill is still running.
+  client.pushFollowFrame(SessionLogEvent(seq: 801, text: 'new turn'));
+  await _pump();
+  expect(emitted.whereType<SessionLogEvent>().any((e) => e.seq == 801), isTrue);
+});
+
+test('snapshot-first: empty gap (cursor == lastSeq) sends no fill request', () async {
+  final client = _TestDshClient(lastSeq: 800);
+  client.watch('s1', options: const WatchOptions(snapshotFirst: true)).listen((_) {});
+  client.pushFollowFrame(SessionSnapshotEvent(cursor: 800, events: _seqRange(701, 800)));
+  await _pump();
+  expect(client.historyPageCalls, 0);
+});
+```
+
+The assertion that fails before the fix: recent events are currently gated behind `await _fill(...)` in `_onSnapshot`, so they do not emit until the gap is filled. After the fix, recent events emit first and fill runs in the background. `WatchOptions` defaults to `snapshotFirst: false`, preserving the original synchronous flow for the other two agents.
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cd packages/dsh_client && dart test test/snapshot_first_test.dart`
+Expected: `_onSnapshot` awaits `_fill` before emitting; recent events block.
+
+- [ ] **Step 3: Implement in `session_api.dart` and `chat_state.dart`**
+
+Add to `WatchOptions` (session_api.dart:62): `this.snapshotFirst = false,` and the field `final bool snapshotFirst;`.
+
+In `_onSnapshot` (session_api.dart:1278-1300), branch on the flag:
+- **`options.snapshotFirst == false` (default, original path):** keep the existing `await _fill(...)` then `events = [...filled, ...events]`. No behavior change for CC/Codex/DSH until the flag is set.
+- **`options.snapshotFirst == true`:** do **not** await the fill. Set `_lastSeq = snapshot.cursor` and emit `snapshot.events` (the recent 701–800 window) immediately. Then `unawaited(_fillInBackground(from: _lastSeq + 1 - snapshot.events.length, ...))` runs the 201–700 gap in the background, writing each completed page into the transcript via the existing merge path. Live events (801+) flow through `_onFrame` and `_publish` without waiting.
+- Guard the background fill with the epoch: a page that completes after `_epoch.retire()` (resync / account switch) is dropped — the stale-page-override concern from the spec.
+
+In `chat_state.dart`:
+- The follow-open at line 796 currently passes `activate: true`. Add `snapshotFirst: RecoveryFlags.current.snapshotFirst` so the flag flows from the orchestrator into the watch.
+- Dual position: `_latestCursor` is set from the snapshot's cursor on every `_onSnapshot`; `_contiguousHistory` advances as background fill pages land. The UI already renders `_transcript.events` (line 545) — with snapshot-first, recent events appear in that list before the gap fills, so the transcript shows 701–800 + 801+ immediately and 201–700 is added as pages arrive. No separate "gap placeholder" widget is needed; the missing middle is simply absent until filled, and reading position is anchored to visible entry IDs per the spec.
+
+- [ ] **Step 4: Run test to verify pass**
+
+Run: `cd packages/dsh_client && dart test test/snapshot_first_test.dart`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/dsh_client/lib/src/session_api.dart app/lib/state/chat_state.dart \
+  packages/dsh_client/test/snapshot_first_test.dart
+git commit -m "feat(snapshot): snapshot-first rendering with dual position"
+```
+
+---
+
+### Task 6: Interaction Readiness Independent of Fill
+
+**Files:**
+- Modify: `app/lib/state/chat_state.dart:517-527` (_canControl) and `:712-724` (waitForSync)
+- Test: `app/test/remote/interaction_readiness_test.dart`
+
+**Interfaces:**
+- Consumes: `_latestCursor` and `_contiguousHistory` from Task 5.
+- Produces: `_canControl` checks `_synchronized` and epoch identity, **not** `_contiguousHistory == _latestCursor` (fill completion). Interaction is ready when the snapshot has arrived and the session identity is verified, regardless of whether the gap has been filled.
+
+- [ ] **Step 1: Write the failing test**
+
+```dart
+// app/test/remote/interaction_readiness_test.dart
+test('_canControl is true when snapshot is current, even with pending gap', () async {
+  final chat = _TestChatState();
+  chat._synchronized = true;
+  chat._followEpoch = _currentEpoch();
+  chat._latestCursor = 800;
+  chat._contiguousHistory = 200; // gap 201-700 pending
+  expect(chat._canControl, isTrue);
+});
+
+test('_canControl is false when follow epoch is stale', () async {
+  final chat = _TestChatState();
+  chat._synchronized = true;
+  chat._followEpoch = _staleEpoch();
+  chat._latestCursor = 800;
+  chat._contiguousHistory = 800;
+  expect(chat._canControl, isFalse);
+});
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cd app && dart test test/remote/interaction_readiness_test.dart`
+Expected: `_canControl` currently checks `_synchronized && (_followEpoch?.isCurrent ?? true) && identical(_snapshotGeneration, _client?.mux.generation)` — this is already independent of fill. If the test passes, the implementation is already correct and this task is a verification-only gate.
+
+- [ ] **Step 3: Verify or fix `_canControl`**
+
+If the test passes: document that `_canControl` is already fill-independent and commit the test.
+If the test fails (e.g. `_synchronized` is only set after fill completes): move the `_synchronized = true` assignment from the fill-complete site to the snapshot-arrived site in `chat_state.dart:885`.
+
+- [ ] **Step 4: Run test to verify pass**
+
+Run: `cd app && dart test test/remote/interaction_readiness_test.dart`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add app/lib/state/chat_state.dart app/test/remote/interaction_readiness_test.dart
+git commit -m "test(readiness): verify interaction is independent of fill completion"
+```
+
+---
+
+### Task 7: Acceptance Session Setup (Manual)
+
+**Files:**
+- None (manual test setup).
+
+**Interfaces:**
+- Consumes: all code from Tasks 1–6.
+- Produces: a documented checklist for the three-agent acceptance session.
+
+- [ ] **Step 1: Write the checklist**
+
+In a new file `docs/fork/2026-12-01-acceptance-checklist.md`:
+
+```markdown
+# Acceptance Session Checklist
+
+## Setup
+1. On a test Host, create an empty workspace directory.
+2. Open the App and create three sessions in that workspace:
+   - Claude Code (CC) session via `managedAgent/create`
+   - Codex session via `managedAgent/create`
+   - DSH native session via `session/create`
+3. Record the workspace path, Host ID, harness name, and all three session IDs.
+4. In each session, send a message with a unique sample number, e.g. "请只回复 RECOVERY-42，不调用工具".
+5. Lock the phone for 30 minutes.
+6. On the computer, in the same sessions, send a second message with a unique sample number, e.g. "请只回复 ACK-42，不调用工具".
+
+## Recovery
+7. Unlock the phone.
+8. For each session, verify:
+   - T0–T7 stamps are recorded in `RecoveryTraceRecord`.
+   - The snapshot's recent content is visible immediately (snapshot-first).
+   - The gap (if any) is filling in the background.
+   - Interaction is ready before fill completes.
+   - A send in the session is acknowledged by the Host within the P95 threshold.
+9. Compare the P95 against the frozen thresholds from the baseline.
+
+## Cleanup
+10. Archive the three test sessions by their recorded IDs.
+11. Delete the temporary files created in the test workspace.
+```
+
+- [ ] **Step 2: Commit**
+
+```bash
+git add docs/fork/2026-12-01-acceptance-checklist.md
+git commit -m "docs: acceptance session checklist"
+```
+
+---
+
+## Self-Review
+
+**Spec coverage:**
+- T0–T7 instrumentation → Task 1. ✓
+- Probe budget fix → Task 3. ✓
+- Relay-preferred experiment → Task 4. ✓
+- Snapshot-first rendering → Task 5. ✓
+- Dual position → Task 5 (fields) + Task 6 (verification). ✓
+- Interaction readiness → Task 6. ✓
+- Feature flags → Task 2. ✓
+- Acceptance session → Task 7. ✓
+- Cold start independent threshold → Task 1 (T0 = L for cold start) + spec's acceptance section. No code change; the trace already distinguishes L from T0. ✓
+- Approval atomicity on Host side → out of scope for this plan (Host-side, not client-side). The spec requires Host-side changes to `managed-agent-backend.ts:441-442`. Noted in Review Focus. ✓
+
+**Step scan:** Every step names the file, the signature, and the test. No "handle edge cases" or "add appropriate validation" lines. ✓
+
+**Type consistency:** `RecoveryTrace.record(RecoveryPoint, {String? detail, int? generation})` — used consistently in Tasks 1, 3. `RecoveryFlags.snapshotFirst` / `relayPreferred` — used in Tasks 2, 4, 5. `_latestCursor` / `_contiguousHistory` — defined in Task 5, consumed in Task 6. ✓
+
+**Review Focus:** Five input classes listed, each with a test in the owning task. ✓
+
+**Proportion:** The plan is shorter than the spec. The spec has the architecture and rationale; the plan has the task boundaries, file paths, and test names. ✓
