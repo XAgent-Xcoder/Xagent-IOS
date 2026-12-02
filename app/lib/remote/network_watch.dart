@@ -30,10 +30,12 @@ Stream<void> networkKicks() {
         // No plugin (tests, desktop without NetworkManager): resume-only.
       }
       lifecycle = AppLifecycleListener(onResume: () {
-        // T0: the foreground resume begins one recovery association.
-        // Network-change kicks (above) do not start a trace — T0 is
-        // "回前台", not "网络变化".
-        activeRecoveryTrace = RecoveryTrace()..record(RecoveryPoint.t0Foreground);
+        // T0: the foreground resume begins one recovery association. Any
+        // prior association still open (no T7 send, no new resume yet) is
+        // ended first and its record delivered — so a slow, never-acted-on
+        // recovery cannot leak stamps into the next one. Network-change kicks
+        // (above) do not start a trace — T0 is "回前台", not "网络变化".
+        startRecoveryAssociation();
         controller.add(null);
       });
     },

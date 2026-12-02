@@ -1645,7 +1645,12 @@ class RemoteAccount {
     } on Object {
       // Native connectivity can be unavailable during startup.
     }
-    preferred = [...preferred.where((p) => p != RemoteTransportMode.relay), RemoteTransportMode.relay];
+    // Original strategy: relay is the serial fallback, always last. The
+    // relay-preferred experiment (RecoveryFlags.relayPreferred) puts relay
+    // first; respect that order instead of reordering it to the end.
+    if (preferred.isNotEmpty && preferred.first != RemoteTransportMode.relay) {
+      preferred = [...preferred.where((p) => p != RemoteTransportMode.relay), RemoteTransportMode.relay];
+    }
     final hintKey = preferred.map((p) => p.name).join(',');
     final oldHint = _networkHints[hostId];
     _networkHints[hostId] = hintKey;
@@ -1663,7 +1668,10 @@ class RemoteAccount {
     // must not suppress a fresh lookup on the separately authorized TURN stage.
     Future<List<RemoteIceServer>> fetchIce(String id) => api.turnCredentials(token, id);
 
-    if (!wantDirect && !wantTurn) {
+    // Relay-preferred experiment: relay is the first candidate → skip the
+    // WebRTC negotiation entirely and connect directly over the relay.
+    // The serial fallback path (wantDirect/wantTurn) is the control group.
+    if (!wantDirect && !wantTurn || preferred.first == RemoteTransportMode.relay) {
       return _TransportSelection(await _connectRelay(token, hostId, isCancelled: isCancelled), reason);
     }
     var control = await _connectRelay(token, hostId, direct: true, preferred: preferred, isCancelled: isCancelled);

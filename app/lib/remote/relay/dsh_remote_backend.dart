@@ -217,7 +217,12 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
       carrier.reconnect();
       return false;
     }
-    return carrier.probe();
+    // Foreground recovery uses a short probe budget (2 s) instead of the
+    // 10 s periodic default: a channel that has not answered by then is
+    // treated as dead and the rebuild path runs. The budget resolves false
+    // and closes the session, so a genuinely healthy but slow channel is a
+    // false negative — that trade-off is the point of the experiment.
+    return carrier.probe(timeout: const Duration(seconds: 2));
   }
 
   @override

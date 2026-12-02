@@ -1040,6 +1040,41 @@ class _SessionWatch {
   bool _stopped = false;
   int _lastSeq = -1;
   int? _assistantRevision;
+
+  /// Snapshot-first gap ledger. Each entry "from-before" is a half-open
+  /// interval [from, before) of seqs the snapshot window skipped and that
+  /// still need filling. An entry is added when the window is emitted with a
+  /// gap, and removed only when its background fill succeeds. A fill failure
+  /// keeps the entry so the next snapshot re-issues it — without this the gap
+  /// is silently lost, because `_lastSeq` jumps to the cursor before the fill
+  /// runs and the next snapshot sees no gap to repair.
+  final Set<String> _pendingGaps = {};
+
+  /// Intervals with a fill currently in flight, so a retry does not double-fill.
+  final Set<String> _inFlightGaps = {};
+
+  String _gapKey(int from, int before) => '$from-$before';
+
+  /// Issues the background fill for [from, before), recording success in the
+  /// ledger and emitting the pages as they land. Skips if already in flight.
+  void _fillGap(int from, int before, int through, SessionFollowEpoch epoch) {
+    final key = _gapKey(from, before);
+    if (_inFlightGaps.contains(key)) return;
+    _inFlightGaps.add(key);
+    unawaited(
+      _fill(from: from, before: before, through: through).then((filled) {
+        _inFlightGaps.remove(key);
+        _pendingGaps.remove(key);
+        if (filled.isEmpty) return;
+        _checkHistoryOwner(epoch);
+        filled.forEach(_emit);
+      }, onError: (Object _) {
+        _inFlightGaps.remove(key);
+        // A live failure (or a retired epoch, where the next snapshot starts
+        // fresh) both leave the gap in _pendingGaps for the next snapshot.
+      }),
+    );
+  }
   int _failures = 0;
   int _resyncs = 0;
   final Random _random = Random();
@@ -1295,21 +1330,15 @@ class _SessionWatch {
       final firstSeq = events.isEmpty ? snapshot.cursor + 1 : events.first.seq;
       if (firstSeq > _lastSeq + 1) {
         if (options.snapshotFirst) {
-          // Snapshot-first: emit the recent window now; repair the gap 1–(firstSeq-1)
-          // in the background. _lastSeq advances to the cursor so a post-cursor
-          // live event is contiguous (no resync), and the fill's pages merge as a
-          // separate emission when they land.
+          // Snapshot-first: emit the recent window now; repair the gap in the
+          // background. _lastSeq advances to the cursor so a post-cursor live
+          // event is contiguous (no resync), and the fill's pages merge as a
+          // separate emission when they land. The gap is recorded in the
+          // ledger; _fillGap removes it only on success, so a failed fill
+          // leaves it for the retry loop below the next snapshot.
           final from = _lastSeq + 1;
-          unawaited(
-            _fill(from: from, before: firstSeq, through: snapshot.cursor).then((filled) {
-              if (filled.isEmpty) return;
-              _checkHistoryOwner(epoch);
-              filled.forEach(_emit);
-            }, onError: (Object _) {
-              // A retired epoch or client close is normal: the next snapshot
-              // repairs it. A live failure leaves the gap to the next follow.
-            }),
-          );
+          _pendingGaps.add(_gapKey(from, firstSeq));
+          _fillGap(from, firstSeq, snapshot.cursor, epoch);
         } else {
           final filled = await _fill(from: _lastSeq + 1, before: firstSeq, through: snapshot.cursor);
           _checkHistoryOwner(epoch);
@@ -1330,6 +1359,16 @@ class _SessionWatch {
     _lastSeq = snapshot.cursor;
     _failures = 0;
     _emit(snapshot.withEvents(events, followEpoch: epoch));
+    // Re-issue every gap whose background fill has not yet succeeded. _fillGap
+    // removes a key only on success and skips one already in flight, so this
+    // retry loop never double-fills and never drops a gap a previous snapshot
+    // failed to repair.
+    if (options.snapshotFirst) {
+      for (final key in _pendingGaps.toList()) {
+        final parts = key.split('-');
+        _fillGap(int.parse(parts[0]), int.parse(parts[1]), snapshot.cursor, epoch);
+      }
+    }
   }
 
   Future<void> _onFrame(Object? item) async {

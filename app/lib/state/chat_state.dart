@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../diagnostics/app_error_log.dart';
 import '../l10n/l10n.dart';
+import '../remote/recovery_flags.dart';
 import '../usage/usage_stats.dart';
 import 'attachments.dart';
 import 'chat_error_text.dart';
@@ -1544,7 +1545,11 @@ class ChatController extends Notifier<ChatState> {
     try {
       await prompt(images, staged);
       // T7: the Host confirmed it received the prompt (entered the inbox).
+      // This is the recovery timeline's terminus — finalize the association
+      // so subsequent ordinary reconnects (which stamp T2/T3/T4) stop
+      // polluting the finished recovery trace.
       activeRecoveryTrace?.record(RecoveryPoint.t7HostAck, detail: 'send');
+      endRecoveryAssociation();
       return null;
     } on DshRemoteException catch (e) {
       if (images.isEmpty || !_imagesRefused(e) || !client.supportsFileUpload) {
@@ -1835,6 +1840,10 @@ class ChatController extends Notifier<ChatState> {
     final scope = _approvalScope;
     try {
       await _client?.respondApproval(request, decision);
+      // T7 (approve): the Host confirmed the approval RPC. Like the send T7,
+      // this terminates the recovery association.
+      activeRecoveryTrace?.record(RecoveryPoint.t7HostAck, detail: 'approve');
+      endRecoveryAssociation();
     } catch (e) {
       if (!ref.mounted || !identical(scope, _approvalScope)) return;
       state = state.copyWith(error: chatErrorText(e, action: appL10n.stateChatApprovalFailed));

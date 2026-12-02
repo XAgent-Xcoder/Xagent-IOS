@@ -79,6 +79,10 @@ class HistoryFillHarness {
   final liveLast = Completer<SessionLogEvent>();
   /// Completes with the first SessionLogEvent emitted after the snapshot.
   final liveAfter = Completer<SessionLogEvent>();
+  /// Completes with the first SessionLogEvent whose seq is below the snapshot
+  /// cursor — i.e. an event delivered by the snapshot-first background gap
+  /// fill, not by the snapshot window or the live stream.
+  final firstBackfill = Completer<SessionLogEvent>();
   /// Completes with the first non-cursor-0 snapshot the listener sees.
   final recent = Completer<SessionSnapshotEvent>();
   FakeMuxSocket? followSocket;
@@ -151,6 +155,9 @@ class HistoryFillHarness {
               harness.logs.add(event);
               if (event.seq == cursor && !harness.liveLast.isCompleted) harness.liveLast.complete(event);
               if (harness.recent.isCompleted && !harness.liveAfter.isCompleted) harness.liveAfter.complete(event);
+              // A backfilled event has seq below the snapshot cursor (it came
+              // from the gap fill, not the recent window or the live stream).
+              if (event.seq < cursor && !harness.firstBackfill.isCompleted) harness.firstBackfill.complete(event);
             }
             if (event is! SessionSnapshotEvent) return;
             harness.snapshots.add(event);

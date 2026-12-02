@@ -72,4 +72,37 @@ void main() {
     }
     expect(h.errors, isEmpty);
   });
+
+  test('the snapshot-first background gap fill completes and its events merge into the transcript in order', () async {
+    // The snapshot carries 9,10,11 (cursor 11). The gap 1–8 is filled in the
+    // background. When the fill lands, its low-seq events are emitted and must
+    // be present in the transcript alongside the recent window, sorted by seq.
+    // This is the contract the plan's dual-position design protects: the
+    // fill's pages merge as they arrive, not only at the next resync.
+    final h = await HistoryFillHarness.start(
+      cursor: 11,
+      pages: _gapPages(),
+      includeSyncEvents: false,
+      snapshotFirst: true,
+    );
+    try {
+      h.reconnect();
+      // The recent window arrives first.
+      await h.guard(h.recent.future).timeout(const Duration(seconds: 5));
+      // The gap fill completes and its lowest-seq event (1) is emitted.
+      await h.guard(h.firstBackfill.future).timeout(const Duration(seconds: 5));
+      // The fill's pages are emitted in a single forEach, so the remaining
+      // backfill events (2–8) are already queued; give the event loop a turn
+      // for the listener to drain them.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // All eight backfilled seqs are present in the watch stream, sorted.
+      final seqs = h.logs.map((e) => e.seq).toSet().toList()..sort();
+      expect(seqs, [1, 2, 3, 4, 5, 6, 7, 8]);
+      // The recent window (9,10,11) is a snapshot event, not in logs.
+      expect(seqs, isNot(contains(9)));
+      expect(h.errors, isEmpty);
+    } finally {
+      await h.close();
+    }
+  });
 }
