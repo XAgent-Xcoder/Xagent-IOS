@@ -37,6 +37,7 @@ import 'companion_signals.dart';
 import 'errors.dart';
 import 'json.dart';
 import 'models.dart';
+import 'recovery_trace.dart';
 
 const String remoteMuxPath = '/api/remote.mux';
 const String hostEventsEndpoint = r'$events';
@@ -381,6 +382,11 @@ class DshMux {
       final generation = MuxGeneration(++_generationCounter, event.clientId, event.home);
       _generation = generation;
       _setState(DshConnectionState.connected);
+      // T4: Host business channel is ready for this generation.
+      activeRecoveryTrace?.record(
+        RecoveryPoint.t4HostReady,
+        generation: _generationCounter,
+      );
       for (final waiter in _readyWaiters) {
         if (!waiter.isCompleted) waiter.complete(generation);
       }

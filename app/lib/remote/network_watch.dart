@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/widgets.dart';
 
 /// Moments worth re-checking remote links: the network changed (Wi-Fi ↔
@@ -28,7 +29,13 @@ Stream<void> networkKicks() {
       } catch (_) {
         // No plugin (tests, desktop without NetworkManager): resume-only.
       }
-      lifecycle = AppLifecycleListener(onResume: () => controller.add(null));
+      lifecycle = AppLifecycleListener(onResume: () {
+        // T0: the foreground resume begins one recovery association.
+        // Network-change kicks (above) do not start a trace — T0 is
+        // "回前台", not "网络变化".
+        activeRecoveryTrace = RecoveryTrace()..record(RecoveryPoint.t0Foreground);
+        controller.add(null);
+      });
     },
     onCancel: () {
       unawaited(connectivity?.cancel());

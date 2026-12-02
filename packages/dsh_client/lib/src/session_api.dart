@@ -14,6 +14,7 @@ import 'connection.dart';
 import 'errors.dart';
 import 'json.dart';
 import 'models.dart';
+import 'recovery_trace.dart';
 import 'mux.dart';
 import 'rpc.dart';
 import 'rpc_envelope.dart';
@@ -1277,6 +1278,8 @@ class _SessionWatch {
 
   Future<void> _onSnapshot(SessionSnapshotEvent snapshot) async {
     final epoch = _epoch!;
+    // T5: the session's snapshot has arrived.
+    activeRecoveryTrace?.record(RecoveryPoint.t5SnapshotArrived);
     _assistantRevision = snapshot.assistantRevision;
     var events = snapshot.events;
     if (_lastSeq >= 0 && snapshot.cursor > _lastSeq) {

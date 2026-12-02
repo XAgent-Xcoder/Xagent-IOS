@@ -1489,6 +1489,8 @@ class RemoteAccount {
       hostDeviceId: host.id,
       hostIdentityKey: hostKey,
     );
+    // T3: the Noise IK handshake is complete; the channel is encrypted.
+    activeRecoveryTrace?.record(RecoveryPoint.t3HandshakeDone);
     final rpc = RemoteRpcClient(channel);
     // A failed live carrier needs a fresh Noise session on a different path.
     // Cooldowns are short, account-local hints; no candidate or token is kept.

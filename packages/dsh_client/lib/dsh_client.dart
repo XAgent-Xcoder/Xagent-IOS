@@ -40,6 +40,7 @@ export 'src/mux.dart';
 export 'src/plugin_config_api.dart';
 export 'src/plugins_api.dart';
 export 'src/providers_api.dart';
+export 'src/recovery_trace.dart';
 export 'src/references_api.dart';
 export 'src/rpc.dart';
 export 'src/schedule_list_api.dart';

@@ -885,6 +885,8 @@ class ChatController extends Notifier<ChatState> {
               _synchronized = true;
               // One publication: no ready state containing the old inbox.
               _publish(freshSnapshot: true);
+              // T6: the lock-screen-period latest content is on screen.
+              activeRecoveryTrace?.record(RecoveryPoint.t6LatestRendered);
               if (!_syncReady.isCompleted) _syncReady.complete(true);
               _activateInteraction();
             } else if (changed) {
@@ -1540,6 +1542,8 @@ class ChatController extends Notifier<ChatState> {
 
     try {
       await prompt(images, staged);
+      // T7: the Host confirmed it received the prompt (entered the inbox).
+      activeRecoveryTrace?.record(RecoveryPoint.t7HostAck, detail: 'send');
       return null;
     } on DshRemoteException catch (e) {
       if (images.isEmpty || !_imagesRefused(e) || !client.supportsFileUpload) {
