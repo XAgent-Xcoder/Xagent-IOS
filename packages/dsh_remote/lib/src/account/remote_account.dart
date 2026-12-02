@@ -1479,6 +1479,13 @@ class RemoteAccount {
       selection = await _connectTransport(token, host.id, isCancelled);
     }
     final transport = selection.transport;
+    // T2: ICE validation has completed; a specific transport is selected.
+    activeRecoveryTrace?.record(
+      RecoveryPoint.t2ChannelSelected,
+      detail: transport is WebRtcTransport
+          ? (transport.actualMode ?? transport.mode).name
+          : transport.mode.name,
+    );
 
     // 3. Noise IK (client = initiator) against the pinned key.
     final channel = await SecureChannel.establish(

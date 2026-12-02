@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../l10n/l10n.dart';
 import '../link_status.dart';
+import '../recovery_flags.dart';
 import '../secret_store.dart';
 import 'relay_backend.dart';
 import 'network_route.dart';
@@ -54,7 +55,10 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
       this.account.preferredTransports = () async {
         final route = await _resolveNetworkRoute();
         _networkRoute = route;
-        return transportsForRemoteRoute(route);
+        return transportsForRouteFlagged(
+          route,
+          relayPreferred: RecoveryFlags.current.relayPreferred,
+        );
       };
     }
   }

@@ -1,7 +1,8 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dsh_remote/dsh_remote.dart' as remote;
 
-enum RemoteNetworkRoute { local, remote, unknown }
+import 'relay_transport_order.dart' show RemoteNetworkRoute, transportsForRouteFlagged;
+export 'relay_transport_order.dart' show RemoteNetworkRoute, transportsForRemoteRoute, transportsForRouteFlagged;
 
 RemoteNetworkRoute remoteNetworkRoute(List<ConnectivityResult> interfaces) {
   if (interfaces.contains(ConnectivityResult.wifi) || interfaces.contains(ConnectivityResult.ethernet)) {
@@ -16,14 +17,9 @@ RemoteNetworkRoute remoteNetworkRoute(List<ConnectivityResult> interfaces) {
 bool shouldRenegotiateRemoteRoute(RemoteNetworkRoute previous, RemoteNetworkRoute next) =>
     previous != RemoteNetworkRoute.unknown && next != RemoteNetworkRoute.unknown && previous != next;
 
-List<remote.RemoteTransportMode> transportsForRemoteRoute(RemoteNetworkRoute route) =>
-    route == RemoteNetworkRoute.remote
-    ? const [remote.RemoteTransportMode.p2p, remote.RemoteTransportMode.turn, remote.RemoteTransportMode.relay]
-    : remote.RemoteTransportMode.values;
-
 /// Interface hints only; ICE validates actual reachability and the selected path.
 List<remote.RemoteTransportMode> automaticRemoteTransports(List<ConnectivityResult> interfaces) =>
-    transportsForRemoteRoute(remoteNetworkRoute(interfaces));
+    transportsForRouteFlagged(remoteNetworkRoute(interfaces));
 
 Future<RemoteNetworkRoute> resolveRemoteNetworkRoute() async {
   try {
