@@ -72,6 +72,7 @@ class WatchOptions {
     this.includeConnectionEvents = true,
     this.includeSyncEvents = false,
     this.hostRequestGrace = const Duration(seconds: 3),
+    this.snapshotFirst = false,
   });
 
   /// Request activation on a confirmed compatible Host. Passive readers keep
@@ -112,6 +113,14 @@ class WatchOptions {
 
   /// Reconcile requests not redelivered after a new Host ready generation.
   final Duration hostRequestGrace;
+
+  /// When true, a snapshot that has a gap between the held [lastSeq] and the
+  /// window's first seq is emitted immediately; the gap is filled in the
+  /// background (unawaited) and its pages merged as they land. When false,
+  /// the original synchronous repair runs first — the snapshot is not emitted
+  /// until the gap is contiguous. Defaults to false so every existing watch
+  /// keeps the original behavior.
+  final bool snapshotFirst;
 }
 
 class FileReceipt {
@@ -1285,16 +1294,34 @@ class _SessionWatch {
     if (_lastSeq >= 0 && snapshot.cursor > _lastSeq) {
       final firstSeq = events.isEmpty ? snapshot.cursor + 1 : events.first.seq;
       if (firstSeq > _lastSeq + 1) {
-        final filled = await _fill(from: _lastSeq + 1, before: firstSeq, through: snapshot.cursor);
-        _checkHistoryOwner(epoch);
-        if (options.includeSyncEvents) {
-          var expected = _lastSeq + 1;
-          for (final event in filled) {
-            if (event.seq != expected++) throw const _Resync('incomplete snapshot history repair');
+        if (options.snapshotFirst) {
+          // Snapshot-first: emit the recent window now; repair the gap 1–(firstSeq-1)
+          // in the background. _lastSeq advances to the cursor so a post-cursor
+          // live event is contiguous (no resync), and the fill's pages merge as a
+          // separate emission when they land.
+          final from = _lastSeq + 1;
+          unawaited(
+            _fill(from: from, before: firstSeq, through: snapshot.cursor).then((filled) {
+              if (filled.isEmpty) return;
+              _checkHistoryOwner(epoch);
+              filled.forEach(_emit);
+            }, onError: (Object _) {
+              // A retired epoch or client close is normal: the next snapshot
+              // repairs it. A live failure leaves the gap to the next follow.
+            }),
+          );
+        } else {
+          final filled = await _fill(from: _lastSeq + 1, before: firstSeq, through: snapshot.cursor);
+          _checkHistoryOwner(epoch);
+          if (options.includeSyncEvents) {
+            var expected = _lastSeq + 1;
+            for (final event in filled) {
+              if (event.seq != expected++) throw const _Resync('incomplete snapshot history repair');
+            }
+            if (expected != firstSeq) throw const _Resync('incomplete snapshot history repair');
           }
-          if (expected != firstSeq) throw const _Resync('incomplete snapshot history repair');
+          events = [...filled, ...events];
         }
-        events = [...filled, ...events];
       }
     }
     if (_stopped || !epoch.isCurrent || !identical(_epochGeneration, client.mux.generation)) {

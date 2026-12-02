@@ -794,6 +794,7 @@ class ChatController extends Notifier<ChatState> {
             assistantStream: !_quiet,
             includeSyncEvents: true,
             activate: true,
+            snapshotFirst: RecoveryFlags.current.snapshotFirst,
             activationAllowed: () {
               if (!current()) return false;
               return _activationAllowed;
