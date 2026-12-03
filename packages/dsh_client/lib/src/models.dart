@@ -763,6 +763,18 @@ class SessionHeader {
   final String? parentSession;
   final String? origin;
   final String? agentPreset;
+
+  /// Wire form for [SessionSnapshotEvent.toJson]; the mirror of [fromJson].
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'version': version,
+    'createdAt': createdAt.millisecondsSinceEpoch,
+    'isSeeded': isSeeded,
+    if (cwd != null) 'cwd': cwd,
+    if (parentSession != null) 'parentSession': parentSession,
+    if (origin != null) 'origin': origin,
+    if (agentPreset != null) 'agentPreset': agentPreset,
+  };
 }
 
 class HistoryPage {
@@ -1323,6 +1335,19 @@ final class SessionSnapshotEvent extends DshEvent {
         isResync: isResync,
         followEpoch: followEpoch ?? this.followEpoch,
       );
+
+  /// The `session/follow` wire frame this snapshot decodes from: `type`,
+  /// `header`, `cursor`, `records`, `hasMore`, `projections`. Decoding with
+  /// [SessionSnapshotEvent.fromJson] (via [parseFollowFrame]) on the result
+  /// recovers the header, cursor, projections and every event's fields.
+  Map<String, Object?> toJson() => {
+    'type': 'snapshot',
+    'header': header.toJson(),
+    'cursor': cursor,
+    'records': [for (final event in events) {'event': event.toJson()}],
+    'hasMore': hasMore,
+    'projections': {'asOfSeq': projections.asOfSeq, 'values': projections.values},
+  };
 }
 
 /// In-flight model attempt carried by a follow snapshot.
@@ -1369,6 +1394,11 @@ sealed class SessionLogEvent extends DshEvent {
 
   /// The raw `data` object (kept for forward compatibility and debugging).
   final Map<String, Object?> data;
+
+  /// The wire `event` frame; the mirror of [SessionLogEvent.fromJson], which
+  /// reads exactly `seq`, `time`, `type`, `data`. Subclasses carry no extra
+  /// persisted fields the transcript folds that the raw `data` lacks.
+  Map<String, Object?> toJson() => {'seq': seq, 'time': time.millisecondsSinceEpoch, 'type': type, 'data': data};
 
   /// Parses one `SessionWireEvent`; never throws.
   static SessionLogEvent fromJson(Object? json) {
