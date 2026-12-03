@@ -678,6 +678,18 @@ class ChatController extends Notifier<ChatState> {
     // empty: warm it from the local snapshot cache before waiting for a
     // client, whether one is up or reconnecting.
     _warmFirstScreen();
+    // Cold start: the relay account resolves after stored credentials are read
+    // and confirmed, so the one-shot read above sees a null user id and the
+    // warm-read never lands. Re-run it the moment the account becomes signed
+    // in. The guard in _warmFromCache (skip when the transcript is no longer
+    // empty) makes this safe: a snapshot that landed meanwhile is not clobbered.
+    ref.listen(
+      relayAccountProvider.select((a) => a.value?.signedIn ?? false),
+      (previous, signedIn) {
+        if (!signedIn) return;
+        _warmFirstScreen();
+      },
+    );
     if (client == null) return _retained(loading: false);
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {

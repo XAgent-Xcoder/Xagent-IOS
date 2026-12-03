@@ -42,6 +42,29 @@ class _FixedRelay extends RelayAccountController {
   );
 }
 
+/// A relay account that resolves only after [delayedTurns] event-queue
+/// flushes — the cold-start reality where reading stored credentials and
+/// confirming identity with the Server takes real time. The chat controller
+/// is built before this resolves.
+class _DelayedRelay extends RelayAccountController {
+  _DelayedRelay(this.delayedTurns);
+  final int delayedTurns;
+  int turns = 0;
+
+  @override
+  Future<RelayAccountState> build() async {
+    while (turns < delayedTurns) {
+      await pumpEventQueue();
+      turns++;
+    }
+    return const RelayAccountState(
+      available: true,
+      server: 'agent.xcodex.vip',
+      user: RelayUser(id: 'u1', displayName: 'Test'),
+    );
+  }
+}
+
 /// A client over a [FakePluginCarrier] whose mux only answers `$events`
 /// (no `session/follow` first frame). This is the reconnecting-but-not-yet-
 /// back state: `client != null`, `_listen` is waiting on `mux.ready()`.
@@ -235,5 +258,31 @@ void main() {
     await pumpEventQueue();
     final stillFresh = container.read(chatProvider('s1'));
     expect(stillFresh.items.whereType<UserChatItem>().length, 2, reason: 'stale cache did not replace the fresh snapshot');
+  });
+
+  test('cold-start race: the account resolves after the controller is built', () async {
+    // Pre-populate the cache under account u1.
+    await cache.write('u1', 'mac', 's1', _snapshot());
+    // Build the container with a relay account that resolves only after a few
+    // event-queue flushes — the cold-start reality. The chat controller is
+    // built BEFORE the account resolves, so a one-shot ref.read of the
+    // account's user id sees null and gives up; the warm-read must still land
+    // once the account becomes ready.
+    final raceContainer = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(_Active.new),
+        activeConnectionProvider.overrideWith((ref) => AsyncData(null)),
+        sessionSnapshotCacheProvider.overrideWithValue(AsyncData(cache)),
+        relayAccountProvider.overrideWith(() => _DelayedRelay(3)),
+      ],
+    );
+    addTearDown(raceContainer.dispose);
+    // Build the controller immediately, before the account resolves.
+    raceContainer.read(chatProvider('s1'));
+    await _until(
+      () => raceContainer.read(chatProvider('s1')).items.isNotEmpty,
+      what: 'warm-read publishes after the account resolves',
+    );
+    expect(raceContainer.read(chatProvider('s1')).items.whereType<UserChatItem>().length, 2);
   });
 }
