@@ -24,13 +24,18 @@
 
 **Task 1（T0–T7 打点）✅** — commit `9382c06`。recovery_trace_test 通过。
 - **iOS 冷启动 T0 接线补完**（commit `c3bd899`）。`networkKicks()` 原本只在 `AppLifecycleListener.onResume` 打 T0，而 iOS 锁屏 30 分钟进程被杀后重开直接进 resumed、无 resume 过渡，T0 从未落过。`onListen` 现在在 `WidgetsBinding.lifecycleState == resumed` 时补一次 `_resumeKick()`。生产环境 relay listener 在 binding 进入 resumed 之后才创建，`onResume` 不会因同一事件再触发，无 double-associate。`network_watch_test` 覆盖冷启动 + 热恢复两条路径，全过。
-- iOS 冷启动 T0 接线补完（commit `c3bd899`）。`networkKicks()` 原本只在 `AppLifecycleListener.onResume` 打 T0，而 iOS 锁屏 30 分钟进程被杀后重开直接进 resumed、无 resume 过渡，T0 从未落过。`onListen` 现在在 `WidgetsBinding.lifecycleState == resumed` 时补一次 `_resumeKick()`。生产环境 relay listener 在 binding 进入 resumed 之后才创建，`onResume` 不会因同一事件再触发一次，无 double-associate。`network_watch_test` 覆盖冷启动 + 热恢复两条路径。
 **Task 2（feature flags）✅** — commit `9382c06`。原约束「flags 默认关」已被 Task 5 裁定推翻（见下），此处留痕。
 **Task 3（探测 RPC 去重）✅** — commit `9382c06`。tunnel_carrier_probe_test 通过。
 **Task 4（relay-first）✅ 但裁定有保留** — commit `9382c06`。
 - 测试文件实为 `packages/dsh_remote/test/relay_preferred_behavior_test.dart`（dsh_remote 侧），非本计划写的 dsh_client 路径——本计划的路径是错的。
 - A/B 实测：**relay-first 在同 Wi-Fi（LAN 可用）下比直连慢约 4.3 倍**，relay-fallback 链路本身可靠。据此裁定：`relayPreferred` 默认关（LAN 下直连仍最快）；**蜂窝恢复已配对 Host** 时改为 relay 打头（`remote_account.dart` 内联 reorder，commit `d6524e1`），跳过 LAN/P2P 不可达的 ICE 窗口。webrtc_transport_test 全过。
-- ⚠️ **待核**：串行 fallback 最坏耗时里只有 WebRTC 直连的 15 s 上限是源码确认的（webrtc_transport.dart:169），**TURN 路径的超时上限未直接核对**。在核清之前，不要引用任何"最坏 N 秒"的数字。
+- ~~⚠️ **待核**：串行 fallback 最坏耗时里只有 WebRTC 直连的 15 s 上限是源码确认的，TURN 路径的超时上限未直接核对。~~ **✅ 已核清（2026-12-02，纯代码查证）**：
+  - 直连与 TURN **共用**同一个 `directTimeout=8s`（`remote_account.dart:406`），且都受 `webrtc_transport.dart:166-169` 的抬升逻辑约束——Server 的 `webrtcFallbackTimeoutMs`（来自 `hello.ack`，`relay_transport.dart:324`）若大于 8s 就把它抬高，封顶 15s。**所以 off-LAN 直连实际等的不是 8s，而是 max(8s, Server 值)，最坏 15s。**
+  - 串行最坏路径（off-LAN、Server 下发 15s、TURN 也通不了）：**直连 15s + 重建控制通道 + TURN 15s**，落到 relay 之前可累计 30s+。
+  - ~~**`d6524e1` 的蜂窝 relay-first 只救 `preferred.first == p2p`（蜂窝）那条**；Wi-Fi（`route=lan`）的 off-LAN 场景**仍未救**——`preferred.first == lan`，照样串行 direct→TURN→relay，正是"切了 Wi-Fi 还卡"的真实来源，且比感觉的 8s 更长。~~ **✅ 已修**（`1f7be5b`）：Wi-Fi off-LAN 的 direct→TURN→relay 串行等待已压缩，见下方。
+  - ~~陷阱：光改 `directTimeout=8s` 不够，Server 的 `webrtcFallbackTimeoutMs` 会把它抬回。第 2 项必须同时处理这个抬升逻辑（或让 off-LAN 已配对 Host 的直连超时绕开 Server 值），否则改动无效。~~ **✅ 已处理**（`1f7be5b`）：新增 `honorServerTimeout: false` 参数，off-LAN fast-fail 路径下 Server 值不再抬升本地超时。
+- **Wi-Fi off-LAN 直连压缩**（commit `1f7be5b`）。`d6524e1` 的蜂窝 relay-first 只救 `preferred.first == p2p` 那条，Wi-Fi（`preferred.first == lan`）的 off-LAN 恢复仍要走串行 direct→TURN→relay。单一条件 `alreadyPaired && preferred.first == lan` 同时压四个旋钮：直连探测 8s→2s、跳过 TURN 阶段、ICE 凭据拉取 10s→2s、新加 `honorServerTimeout: false` 阻止 Server 的 `webrtcFallbackTimeoutMs` 把 2s 抬回 15s。同 LAN 直连 ~0.8s 照常赢（到不了 2s）；首次配对保持保守。测试显式设 `server.webrtcFallbackTimeoutMs = 15000` 并断言总耗时 <5s，且只触发 `directTimeout` 不触发 `turnTimeout`。
+- **resolveHost 零表查询 + 被移除 host 可操作信号**（commits `e77c630` + `374e2b0`）。`connectHost` 内存表未命中时改用最小 stub 走 `api.device` 单机描述，不再二次拉整表（spec "零次列表、一次目标描述" 达成）；移除外层按旧 `online` 值提前拒绝（presence 权威在内层 `api.device`）；`DEVICE_NOT_FOUND` 从终态 `other` 改映射为 `notLoggedIn`，让 connection_state 的 listener 触发账号 recheck，被移除的 host 不再把用户卡死。新增测试证明空缓存的已配对 host 零次 `GET /devices`。
 **Task 5（snapshot-first 双位置）✅** — commit `9382c06`。snapshot_first_test 通过。裁定：`snapshotFirst` 默认 **开**（`d6524e1`）。理由：transcript 用 SplayTreeMap 按 seq 排序，无缺口时 snapshot-first 行为与旧的等 fill 流程完全一致，有缺口时严格更快，故为安全默认。
 **Task 6（交互就绪独立于 fill）✅ 无需改动** — commit `2bc94fe`。`_canControl` 本就独立于 fill 完成；此 task 是验证门禁，非实现。
 **Task 7（验收清单）✅ 清单已落地** — commit `4063627`。真机基线、定标、选路**全部未做**。
@@ -42,18 +47,15 @@
 **脚手架清理 ✅** — `d6524e1` 同轮提交。arm 文件、实验 sink、debug print 已从正式包移除（recovery_observation.dart 已删，main.dart / recovery_trace.dart / mux.dart / session_api.dart / remote_account.dart 还原或剥离 print）。T0–T7 打点本体保留，是正式功能。
 
 **未决**
-1. ~~iOS T0 打点只存在于实验脚手架~~ **✅ 已接线** — commit `c3bd899`。`networkKicks()` 的 `onListen` 现在在 `lifecycleState == resumed` 时补 `_resumeKick()`，覆盖进程被杀后的冷启动（无 resume 过渡）。
-2. Wi-Fi 下 off-LAN 恢复仍要付满 8 s 直连 ICE 才切 TURN/relay。候选：把已配对 Host 的直连超时缩到 1.5–2 s（同 LAN 不受影响）。需与第 1 项的 TURN 超时核清一起做。
-3. `relay_backend.resolveHost` 仍走整表 listHosts（spec 四端约定要求"零次列表查询"，首次发现除外）。内存表未命中时二次拉表、外层按旧 online 值提前拒绝的问题未动。
-4. 本地会话快照缓存（冷启动首屏 0 ms）未做。
-5. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
+1. 本地会话快照缓存（冷启动首屏 0 ms）未做。
+2. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
 
 **既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
 - 24 个 golden 像素差异（`remote_golden_test.dart`）——字体/渲染环境。
 - 8 个 `relay_backend` / `relay_credit` / `relay_login_*` / `relay_logout_*`——version-mismatch、HTTP mock，改前改后都在。
 - 4 个 `remote_traffic` + `pairing` + 1 `network_resume_path`（并行交错误报，单跑通过）。
 
-**下一步**（按序）：TURN 超时核清 → off-LAN 直连超时收缩（第 2 项）→ 三端真机基线。
+**下一步**（按序）：本地会话快照缓存 → 三端真机基线。
 
 ## Global Constraints
 
