@@ -74,7 +74,7 @@ spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲
 1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成（commits `7d1ef00` + `c9a92ea` + `d1b1122` + `cc0637f`）。待用户重测杀进程场景。
 2. ~~会话列表持久化（侧边栏断线时仍显示之前的对话）~~ ✅ 完成（commit `289c918`）。
 3. **侧边栏底部连接状态 stale**（断开时还显示已连接）——`RelayHostLink._status` 未随 relay 客户端的重连翻转；需真机加打点确认 `onState` 是否触发，再修 dsh_remote 客户端的后台状态机。
-4. **杀进程崩溃（flutter_webrtc teardown）**——`Runner-2026-12-02/03` 三份崩溃报告同一签名：`FlutterEngine dealloc` → `FlutterWebRTCPlugin.detachFromEngineForRegistrar:` 遍历 `peerConnection.dataChannels` 时混入 Swift `String`（data channel label），对其调 `setEventSink:` 抛 unrecognized selector → SIGABRT。**非本次恢复改动引入**（12-02 即有；崩溃栈无 Dart 帧）。已做本地补丁 `packages/flutter_webrtc/`（1.6.3 源码，Darwin engine-detach 字典迭代修复），`app/pubspec.yaml` 切到 `path: ../packages/flutter_webrtc`。**用户裁定暂缓提交**（2026-12-03），本地未跟踪，待验证补丁后统一入库。
+4. **杀进程崩溃（flutter_webrtc teardown）**——`Runner-2026-12-02/03` 三份崩溃报告同一签名：`FlutterEngine dealloc` → `FlutterWebRTCPlugin.detachFromEngineForRegistrar:` 遍历 `peerConnection.dataChannels` 时混入 Swift `String`（data channel label），对其调 `setEventSink:` 抛 unrecognized selector → SIGABRT。**非本次恢复改动引入**（12-02 即有；崩溃栈无 Dart 帧）。已做本地补丁 `packages/flutter_webrtc/`（1.6.3 源码，Darwin engine-detach 字典迭代修复），`app/pubspec.yaml` 切到 `path: ../packages/flutter_webrtc`。**✅ 已验证并入库**（2026-12-03）：首次复现仍崩，原因是 `.flutter-plugins-dependencies` 与 `ios/Flutter/ephemeral/Packages/.packages/flutter_webrtc-1.6.3` 仍指向 pub-cache 原版（未重新 `flutter pub get`）；重新 `flutter pub get` + Clean Build 后，用户在模拟器杀后台确认不再崩溃。
 5. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
 
 **既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
@@ -82,7 +82,7 @@ spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲
 - 8 个 `relay_backend` / `relay_credit` / `relay_login_*` / `relay_logout_*`——version-mismatch、HTTP mock，改前改后都在。
 - 4 个 `remote_traffic` + `pairing` + 1 `network_resume_path`（并行交错误报，单跑通过）。
 
-**下一步**（按序）：用户重测杀进程冷启动（`cc0637f`）→ flutter_webrtc 本地补丁验证后提交 → 三端真机基线。
+**下一步**（按序）：用户重测杀进程冷启动（`cc0637f`）→ ~~flutter_webrtc 本地补丁验证后提交~~（✅ 已提交）→ 三端真机基线。
 
 ## Global Constraints
 
