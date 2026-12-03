@@ -16,6 +16,7 @@ import '../remote/ssh/ssh_host_config.dart';
 import '../remote/ssh/ssh_transport.dart';
 import 'sessions_state.dart';
 import 'read_list_epoch.dart';
+import 'session_snapshot_cache.dart';
 
 export '../remote/link_status.dart' show HostLinkStatus, HostLinkPhase, HostLinkStep, HostLinkError, HostLinkErrorKind;
 export '../remote/ssh/ssh_transport.dart' show PresentedHostKey;
@@ -710,8 +711,18 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
     ref.read(readListCredentialEpochProvider.notifier).advance();
     await backend.logout();
     if (!_isCurrent(epoch, backend)) return;
+    // The signed-out account's cached snapshots are no longer anyone's: drop
+    // them before _signedOut nulls the user id (which is the cache's key).
+    unawaited(_clearCacheForCurrentAccount());
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h.kind == HostKind.relay));
     await _signedOut(epoch, backend);
+  }
+
+  Future<void> _clearCacheForCurrentAccount() async {
+    final accountId = _now.user?.id;
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    await cache.clearAccount(accountId);
   }
 
   /// After the relay refused the login: back to the login card if the

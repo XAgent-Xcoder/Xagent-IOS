@@ -16,6 +16,7 @@ import 'hosts_state.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider;
 import 'run_pulse.dart';
+import 'session_snapshot_cache.dart';
 import 'sessions_state.dart';
 
 /// How a message sent while a turn is running reaches the agent.
@@ -453,6 +454,46 @@ class ChatController extends Notifier<ChatState> {
 
   bool get _activationAllowed => _interactions.values.any((allowed) => allowed());
 
+  /// Warms the first screen from the local snapshot cache when no client is
+  /// connected yet. Resolves in microseconds and applies the cached snapshot
+  /// to `_transcript`, then republishes `_retained(loading: false)` — but only
+  /// if the controller is still in the no-client window (a client that landed
+  /// meanwhile has its own authoritative snapshot on the way). Relay hosts are
+  /// keyed by the signed-in account's user id; other host kinds are not
+  /// cached (their sessions are not remote-recoverable the same way).
+  void _warmFirstScreen() {
+    final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    final accountId = ref.read(relayAccountProvider).value?.user?.id;
+    if (accountId == null || accountId.isEmpty) return;
+    unawaited(_warmFromCache(accountId, host.id));
+  }
+
+  Future<void> _warmFromCache(String accountId, String hostId) async {
+    final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    final frame = await cache.read(accountId, hostId, sessionId);
+    if (ref.read(activeConnectionProvider).value?.client != null) return; // a client landed
+    if (frame == null) return;
+    final snapshot = parseFollowFrame(sessionId, frame);
+    if (snapshot is! SessionSnapshotEvent) return;
+    _transcript.apply(snapshot);
+    state = _retained(loading: false);
+  }
+
+  /// Persists the authoritative follow snapshot so the next cold start can
+  /// warm its first screen from it. Only fresh (`!isResync`) snapshots: a
+  /// resync is a gap repair and must not overwrite a good cache with a
+  /// different window. Relay hosts are keyed by the account's user id.
+  Future<void> _persistSnapshot(SessionSnapshotEvent event) async {
+    if (event.isResync) return;
+    final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    final accountId = ref.read(relayAccountProvider).value?.user?.id;
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    await cache.write(accountId, host.id, sessionId, event);
+  }
+
   ChatController(this.sessionId);
 
   final String sessionId;
@@ -610,7 +651,16 @@ class ChatController extends Notifier<ChatState> {
     });
     // Not connected is a screen state (the composer explains it), not an
     // error. What was loaded stays until a new snapshot replaces it.
-    if (client == null) return _retained(loading: false);
+    if (client == null) {
+      // Cold start: no client yet, so fill the first screen from the local
+      // snapshot cache. The read is async file IO (microseconds), resolved
+      // deep inside the multi-second connect window; apply it to _transcript
+      // and republish only if we are still in the no-client window when it
+      // lands. The fresh Host snapshot replaces it outright when the
+      // connection connects.
+      _warmFirstScreen();
+      return _retained(loading: false);
+    }
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {
       _quiet = false;
@@ -887,6 +937,8 @@ class ChatController extends Notifier<ChatState> {
               _synchronized = true;
               // One publication: no ready state containing the old inbox.
               _publish(freshSnapshot: true);
+              // Persist the authoritative window for the next cold start.
+              unawaited(_persistSnapshot(event));
               // T6: the lock-screen-period latest content is on screen.
               activeRecoveryTrace?.record(RecoveryPoint.t6LatestRendered);
               if (!_syncReady.isCompleted) _syncReady.complete(true);
