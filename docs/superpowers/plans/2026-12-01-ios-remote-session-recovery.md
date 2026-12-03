@@ -46,8 +46,24 @@
 
 **脚手架清理 ✅** — `d6524e1` 同轮提交。arm 文件、实验 sink、debug print 已从正式包移除（recovery_observation.dart 已删，main.dart / recovery_trace.dart / mux.dart / session_api.dart / remote_account.dart 还原或剥离 print）。T0–T7 打点本体保留，是正式功能。
 
+## 本地会话快照缓存（2026-12-02 完成，commits `7d1ef00` + `c9a92ea`）
+
+spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲染内容和连续历史位置；缓存支持冷启动首屏；新输出与可操作审批由本次 Host 快照校正；切换账号隔离数据，退出账号清理对应缓存。
+
+**三条设计裁定**（用户逐条确认）：
+- R1 完全替换（非合并）：Host 快照到达后整体覆盖缓存内容。理由：合并会留下看不见的中间空洞（现有向上翻页 `hasMoreHistory` 只从 `_log.firstKey()` 往前拉，不补中间缺口）。冷启动首帧快照 `isResync==false`，`transcript.dart:308` 的 `if (!event.isResync) _log.clear()` 本就先清后灌——无需额外替换代码。
+- R2 缓存不存审批/提问：首屏不渲染审批卡。未连上时本就不可操作（`syncing:true`），协议禁止离线排队提交；先画旧审批再撤掉会闪跳。`_retained()` 本就只读持久化投影、不读 `pendingApprovals`/`pendingQuestions`——天然满足，零额外代码。
+- R3 实现位置：持久化 + 生命周期全在 app 层（`chat_state.dart` 旁新建独立 store），不进 `dsh_client`。两个硬理由：① 冷启动最慢的建连窗口（T0→T4）里 `client==null`，`chat_state.dart:613` 的 `if (client==null) return _retained(loading:false)` 正是注入点——dsh_client 层根本调不到；② 账号隔离与退出清理归属 app 层（`dsh_client` 是纯传输包，不知道 account+Host 作用域，也收不到 logout 信号）。
+- 护栏：落盘做容量收口（单会话只留近期窗口、剔除/占位可能数 MB 的内联 base64 图片、LRU 限制缓存会话数），避免大截图拖慢冷启动读盘。实际落地为 per-file 大小护栏（超限跳过写入，读退化为 null）+ LRU 会话数上限。图片在 log 里是引用（attachmentId），像素经 `session/attachment` RPC 另取，不内联——大小护栏只兜底异常巨型事件。
+
+**实现**：`session_snapshot_cache.dart`（app 层 store：wire frame 落盘 `root/<account>/<host>/<session>.json`，路径隔离 + logout 清理 + LRU index + 大小护栏）；`chat_state.dart` 在 `client==null` 分支 `_warmFirstScreen`（relay host，账号 user.id 为键）+ 快照 publish 时 `_persistSnapshot`（只存 `!isResync` 的新鲜快照，resync 是补洞不覆盖好缓存）；`hosts_state.dart` 的 `logout()` 清对应账号目录。`models.dart` 补 `SessionSnapshotEvent` / `SessionHeader` / `SessionLogEvent` 的 `toJson`（纯数据辅助，解码走生产路径 `parseFollowFrame`）。
+
+**验证**：dsh_client serialize 2/2 全过；app store 8/8（round-trip、账号/Host 隔离、clearAccount、LRU、大小护栏、损坏文件读 null 不抛）；集成 4/4（warm-read 首屏、无缓存不崩、替换、logout 清理）；`flutter test test/state/ test/account/` 全绿；`flutter analyze` 5 个改动文件零 issue。LRU 曾出现读路径写 index 与写路径淘汰竞态的 flake，裁定 LRU 按最后写入序（内容刷新时刻）而非最后读取序，读路径不再碰 index。
+
+**未验证**：① 真机冷启动首屏 0ms 未实测（本机无模拟器可访问），需要真机 A/B；② `_persistSnapshot` 的触发点（真实 Host 快照到达后）未由集成测试覆盖，仅 store 单测 + 注入点静态确认；③ LRU 64 会话 / 2MB 文件大小为默认值，未依实测校准。
+
 **未决**
-1. 本地会话快照缓存（冷启动首屏 0 ms）未做。
+1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成（commits `7d1ef00` + `c9a92ea`）。
 2. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
 
 **既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
