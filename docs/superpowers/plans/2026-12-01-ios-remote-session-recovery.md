@@ -67,12 +67,14 @@ spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲
 - **冷启动竞态（commit `cc0637f`）**：用户实测「杀进程重开仍先显示连接中，连接好了记录才出」——写路径通、读路径未触发。根因：`relayAccountProvider` 冷启动时还在异步读凭据 + 向 Server 确认身份，`build()` 一次性读 `user.id` 得到 null，预热永久放弃。修正：`build()` 加 `ref.listen(relayAccountProvider.select(signedIn))`，账号就绪瞬间重跑预热；transcript 非空守卫保证先到的真实快照不被缓存覆盖。新增失败测试 `_DelayedRelay`（account 延迟 3 个事件轮才 ready、controller 先建）复现竞态，RED→GREEN。
 - **用户第二轮实测（2026-12-03）**：② 切后台再回来（不杀进程）正文 + 侧边栏列表都保留——**已生效**；① 杀进程重开——初测未生效即上述竞态，已修，**待重测**；③ 侧边栏底部状态 stale——模拟器无法断网，**留真机**。
 - **relay 连接耗时实测（2026-12-03，真机）**：走 relay 中继一次，App 显示「连接耗时 12302 ms，回落原因 LAN/P2P 直连超时」。该回落说明直连探测确实超时（蜂窝，或 Wi-Fi 未配对 LAN），Wi-Fi off-LAN 压缩（`1f7be5b`）的适用条件未命中，压缩逻辑没介入。12.3s ≈ directTimeout 8s + ICE 拉取 + relay 握手，仍在串行最坏路径内，但**未达秒连目标**，留三端基线一并定标。
+- **冷启动侧边栏列表缺口（2026-12-03，用户第三轮实测）——未修，仅记录**：杀进程重开，正文秒出（`cc0637f` 生效）、切后台保留也生效、崩溃补丁也生效，但**一进 App 侧边栏会话列表不显示缓存，要等连接上、`session/list` 回来才有**。根因与正文那次是同一类竞态：`SessionsController.build()` 的 `conn == null` 分支一次性读 `relayAccountProvider.value?.user?.id`（`sessions_state.dart`），冷启动时账号还在异步读凭据 + 确认身份，读到 null 就返回空列表，之后账号 ready 不会重读。正文修复在 `ChatController.build()` 加了 `ref.listen(relayAccountProvider.select(signedIn))` 账号就绪瞬间重跑预热，**列表这边没加同样的监听**，故冷启动时列表缓存未被触发。修法同正文：`SessionsController.build()` 加同样的 `ref.listen`，账号就绪后重跑 `_cachedSessionList` 读盘。用户裁定（2026-12-03）：**当前先不改**，记入未决，下次直接修。
 
 **未验证**：① 冷启动首屏——写路径已在模拟器验证（连接成功后记录立即出现），读路径竞态已修（`cc0637f`）但**用户未重测**杀进程场景；② `_persistSnapshot` 的触发点（真实 Host 快照到达后）未由集成测试覆盖，仅 store 单测 + 注入点静态确认；③ LRU 64 会话 / 2MB 文件大小为默认值，未依实测校准。
 
 **未决**
 1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成（commits `7d1ef00` + `c9a92ea` + `d1b1122` + `cc0637f`）。待用户重测杀进程场景。
 2. ~~会话列表持久化（侧边栏断线时仍显示之前的对话）~~ ✅ 完成（commit `289c918`）。
+3. **冷启动侧边栏列表不显示缓存**（断线时显示，冷启动时不显示）——与正文冷启动竞态同类，`SessionsController.build()` 缺 `ref.listen(relayAccountProvider.select(signedIn))` 重读监听；账号 ready 前读到 null 就放弃了。修法同 `cc0637f`。用户裁定当前先不改。
 3. **侧边栏底部连接状态 stale**（断开时还显示已连接）——`RelayHostLink._status` 未随 relay 客户端的重连翻转；需真机加打点确认 `onState` 是否触发，再修 dsh_remote 客户端的后台状态机。
 4. **杀进程崩溃（flutter_webrtc teardown）**——`Runner-2026-12-02/03` 三份崩溃报告同一签名：`FlutterEngine dealloc` → `FlutterWebRTCPlugin.detachFromEngineForRegistrar:` 遍历 `peerConnection.dataChannels` 时混入 Swift `String`（data channel label），对其调 `setEventSink:` 抛 unrecognized selector → SIGABRT。**非本次恢复改动引入**（12-02 即有；崩溃栈无 Dart 帧）。已做本地补丁 `packages/flutter_webrtc/`（1.6.3 源码，Darwin engine-detach 字典迭代修复），`app/pubspec.yaml` 切到 `path: ../packages/flutter_webrtc`。**✅ 已验证并入库**（2026-12-03）：首次复现仍崩，原因是 `.flutter-plugins-dependencies` 与 `ios/Flutter/ephemeral/Packages/.packages/flutter_webrtc-1.6.3` 仍指向 pub-cache 原版（未重新 `flutter pub get`）；重新 `flutter pub get` + Clean Build 后，用户在模拟器杀后台确认不再崩溃。
 5. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
