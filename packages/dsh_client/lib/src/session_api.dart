@@ -72,7 +72,7 @@ class WatchOptions {
     this.includeConnectionEvents = true,
     this.includeSyncEvents = false,
     this.hostRequestGrace = const Duration(seconds: 3),
-    this.snapshotFirst = false,
+    this.snapshotFirst = true,
   });
 
   /// Request activation on a confirmed compatible Host. Passive readers keep

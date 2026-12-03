@@ -1465,6 +1465,11 @@ class RemoteAccount {
       throw const RemoteConnectException(RemoteFailure('HOST_OFFLINE', 'The Host is offline.', retryable: true));
     }
     final hostKey = await _checkPin(host, peer, confirm);
+    // Recovering an already-paired host over a non-LAN route should prefer the
+    // relay — direct LAN/P2P is unreachable off-LAN and a failed attempt costs
+    // the full ICE negotiation window. First-ever pairings keep the original
+    // direct-first order (a home Wi-Fi connection may genuinely share a LAN).
+    final (identityKey, alreadyPaired) = hostKey;
     // Exclude a first-use trust prompt's human response time.
     final setup = Stopwatch()..start();
 
@@ -1472,11 +1477,11 @@ class RemoteAccount {
     // (refresh once when the token is refused).
     _TransportSelection selection;
     try {
-      selection = await _connectTransport(token, host.id, isCancelled);
+      selection = await _connectTransport(token, host.id, isCancelled, alreadyPaired);
     } on RemoteTransportException catch (error) {
       if (error.code != 'AUTH_INVALID' && error.code != 'TOKEN_EXPIRED') rethrow;
       token = await accessToken(forceRefresh: true);
-      selection = await _connectTransport(token, host.id, isCancelled);
+      selection = await _connectTransport(token, host.id, isCancelled, alreadyPaired);
     }
     final transport = selection.transport;
     // T2: ICE validation has completed; a specific transport is selected.
@@ -1494,7 +1499,7 @@ class RemoteAccount {
       clientPrivateKey: identity.privateKey,
       clientPublicKey: identity.publicKey,
       hostDeviceId: host.id,
-      hostIdentityKey: hostKey,
+      hostIdentityKey: identityKey,
     );
     // T3: the Noise IK handshake is complete; the channel is encrypted.
     activeRecoveryTrace?.record(RecoveryPoint.t3HandshakeDone);
@@ -1630,7 +1635,12 @@ class RemoteAccount {
   /// the Host may still hold state for the old one. Noise always starts only
   /// after the final data plane is chosen. Recent failures skip the bad path
   /// for 45 seconds; a changed native network hint clears that cooldown.
-  Future<_TransportSelection> _connectTransport(String token, String hostId, bool Function() isCancelled) async {
+  Future<_TransportSelection> _connectTransport(
+    String token,
+    String hostId,
+    bool Function() isCancelled,
+    bool alreadyPaired,
+  ) async {
     final connector = peerConnector;
     if (connector == null) {
       return _TransportSelection(
@@ -1650,6 +1660,19 @@ class RemoteAccount {
     // first; respect that order instead of reordering it to the end.
     if (preferred.isNotEmpty && preferred.first != RemoteTransportMode.relay) {
       preferred = [...preferred.where((p) => p != RemoteTransportMode.relay), RemoteTransportMode.relay];
+    }
+    // Cellular recovery of an already-paired host (no LAN candidate first):
+    // direct LAN/P2P is unreachable off-LAN, so relay-first skips the wasted
+    // ICE window. Wi-Fi recovery and first-ever pairings keep the original
+    // direct-first order.
+    if (alreadyPaired &&
+        preferred.isNotEmpty &&
+        preferred.first != RemoteTransportMode.lan &&
+        preferred.first != RemoteTransportMode.relay) {
+      preferred = [
+        RemoteTransportMode.relay,
+        ...preferred.where((p) => p != RemoteTransportMode.relay),
+      ];
     }
     final hintKey = preferred.map((p) => p.name).join(',');
     final oldHint = _networkHints[hostId];
@@ -1757,7 +1780,7 @@ class RemoteAccount {
     preferredTransports: preferred,
   );
 
-  Future<String> _checkPin(RemoteHost host, AuthorizedPeer peer, HostTrustPrompt? confirm) async {
+  Future<(String, bool)> _checkPin(RemoteHost host, AuthorizedPeer peer, HostTrustPrompt? confirm) async {
     final pins = await _loadPins();
     final pinned = pins[host.id];
     if (pinned != null) {
@@ -1771,7 +1794,7 @@ class RemoteAccount {
           ),
         );
       }
-      return pinned.identityKey;
+      return (pinned.identityKey, true);
     }
     if (confirm != null) {
       final candidate = RemoteHost(
@@ -1794,7 +1817,7 @@ class RemoteAccount {
     }
     pins[host.id] = _Pin(peer.identityKey, peer.name, DateTime.now());
     await _savePins(pins);
-    return peer.identityKey;
+    return (peer.identityKey, false);
   }
 
   /// Closes the active connection and the HTTP client.

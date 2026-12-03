@@ -1,10 +1,11 @@
 /// Per-feature toggles for the foreground-recovery optimizations.
 ///
-/// Both default to false — the original recovery flow. The orchestrator
-/// (foreground-resume handler) reads and writes [current] at its decision
-/// points; the code paths that consume a flag do so via the flags object it
-/// is handed, never by reaching into [current] directly, so tests can pass
-/// their own instance.
+/// snapshotFirst defaults to true: the snapshot's recent events render
+/// immediately and the background gap fill runs concurrently. transcript's
+/// SplayTreeMap sorts by seq, so backfilled pages slot in correctly and the
+/// no-gap case is equivalent to the old wait-for-fill flow. relayPreferred
+/// defaults to false — it trades speed for stability and should be driven by
+/// the network route (cellular vs Wi-Fi) rather than a global switch.
 class RecoveryFlags {
   /// The running app's flag set.
   static final RecoveryFlags current = RecoveryFlags();
@@ -17,5 +18,5 @@ class RecoveryFlags {
   /// serial WebRTC→TURN fallbacks on reconnect (Task 4).
   bool relayPreferred;
 
-  RecoveryFlags({this.snapshotFirst = false, this.relayPreferred = false});
+  RecoveryFlags({this.snapshotFirst = true, this.relayPreferred = false});
 }

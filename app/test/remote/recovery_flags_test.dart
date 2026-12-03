@@ -2,8 +2,8 @@ import 'package:xagent/remote/recovery_flags.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('both flags default to false', () {
-    expect(RecoveryFlags().snapshotFirst, isFalse);
+  test('snapshotFirst defaults to true, relayPreferred defaults to false', () {
+    expect(RecoveryFlags().snapshotFirst, isTrue);
     expect(RecoveryFlags().relayPreferred, isFalse);
   });
 

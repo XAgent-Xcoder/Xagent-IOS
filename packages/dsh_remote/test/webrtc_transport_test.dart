@@ -575,7 +575,7 @@ void main() {
       expect(network.clients, hasLength(1), reason: 'the actually failed TURN pair must not be retried as initial LAN');
     });
 
-    test('a known native network-route change clears the failed direct-path cooldown', () async {
+    test('a known cellular route on a paired host reconnects relay-first, skipping the direct ICE window', () async {
       var nativeRoute = [
         RemoteTransportMode.lan,
         RemoteTransportMode.p2p,
@@ -585,15 +585,19 @@ void main() {
       account.preferredTransports = () async => nativeRoute;
       final client = await connect();
       expect(await client.listSessions(), isEmpty);
+      // Home Wi-Fi: the first connect negotiates WebRTC directly (one ICE policy).
+      expect(network.policies, [RemoteIceTransportPolicy.all]);
+      expect(client.remoteCarrier!.state!.transport, 'lan');
+      // A cellular route (no LAN) on an already-paired host: the reconnect goes
+      // relay-first and performs no second WebRTC negotiation.
       nativeRoute = [RemoteTransportMode.p2p, RemoteTransportMode.turn, RemoteTransportMode.relay];
       host.closeRtc();
       await _eventually(() => host.handshakes.length == 2);
       expect(await client.listSessions(), isEmpty);
-      expect(network.policies, [RemoteIceTransportPolicy.all, RemoteIceTransportPolicy.all]);
-      expect(client.remoteCarrier!.state!.transport, 'p2p');
-      expect(client.remoteCarrier!.session!.networkDiagnostics!.transportMode, RemoteTransportMode.lan);
+      expect(network.policies, [RemoteIceTransportPolicy.all], reason: 'relay-first reconnect skips the WebRTC window');
+      expect(client.remoteCarrier!.state!.transport, 'relay');
       final lastRequest = clientFrames().lastWhere((f) => f['type'] == 'connect.request');
-      expect((lastRequest['payload']! as Map)['preferredTransports'], ['p2p', 'turn', 'relay']);
+      expect((lastRequest['payload']! as Map)['preferredTransports'], ['relay'], reason: 'relay-first sends no WebRTC candidate list');
     });
 
     test('authorization revocation during negotiation ends the attempt without transport fallback', () async {
