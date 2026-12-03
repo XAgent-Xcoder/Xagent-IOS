@@ -23,6 +23,8 @@
 ## 进度记录（2026-12-02）
 
 **Task 1（T0–T7 打点）✅** — commit `9382c06`。recovery_trace_test 通过。
+- **iOS 冷启动 T0 接线补完**（commit `c3bd899`）。`networkKicks()` 原本只在 `AppLifecycleListener.onResume` 打 T0，而 iOS 锁屏 30 分钟进程被杀后重开直接进 resumed、无 resume 过渡，T0 从未落过。`onListen` 现在在 `WidgetsBinding.lifecycleState == resumed` 时补一次 `_resumeKick()`。生产环境 relay listener 在 binding 进入 resumed 之后才创建，`onResume` 不会因同一事件再触发，无 double-associate。`network_watch_test` 覆盖冷启动 + 热恢复两条路径，全过。
+- iOS 冷启动 T0 接线补完（commit `c3bd899`）。`networkKicks()` 原本只在 `AppLifecycleListener.onResume` 打 T0，而 iOS 锁屏 30 分钟进程被杀后重开直接进 resumed、无 resume 过渡，T0 从未落过。`onListen` 现在在 `WidgetsBinding.lifecycleState == resumed` 时补一次 `_resumeKick()`。生产环境 relay listener 在 binding 进入 resumed 之后才创建，`onResume` 不会因同一事件再触发一次，无 double-associate。`network_watch_test` 覆盖冷启动 + 热恢复两条路径。
 **Task 2（feature flags）✅** — commit `9382c06`。原约束「flags 默认关」已被 Task 5 裁定推翻（见下），此处留痕。
 **Task 3（探测 RPC 去重）✅** — commit `9382c06`。tunnel_carrier_probe_test 通过。
 **Task 4（relay-first）✅ 但裁定有保留** — commit `9382c06`。
@@ -40,13 +42,18 @@
 **脚手架清理 ✅** — `d6524e1` 同轮提交。arm 文件、实验 sink、debug print 已从正式包移除（recovery_observation.dart 已删，main.dart / recovery_trace.dart / mux.dart / session_api.dart / remote_account.dart 还原或剥离 print）。T0–T7 打点本体保留，是正式功能。
 
 **未决**
-1. iOS T0 打点目前只存在于实验脚手架，生产恢复路径（App resume handler）尚未接管。T0 在 iOS 上是"待接线"，不是"已完成"。
+1. ~~iOS T0 打点只存在于实验脚手架~~ **✅ 已接线** — commit `c3bd899`。`networkKicks()` 的 `onListen` 现在在 `lifecycleState == resumed` 时补 `_resumeKick()`，覆盖进程被杀后的冷启动（无 resume 过渡）。
 2. Wi-Fi 下 off-LAN 恢复仍要付满 8 s 直连 ICE 才切 TURN/relay。候选：把已配对 Host 的直连超时缩到 1.5–2 s（同 LAN 不受影响）。需与第 1 项的 TURN 超时核清一起做。
 3. `relay_backend.resolveHost` 仍走整表 listHosts（spec 四端约定要求"零次列表查询"，首次发现除外）。内存表未命中时二次拉表、外层按旧 online 值提前拒绝的问题未动。
 4. 本地会话快照缓存（冷启动首屏 0 ms）未做。
 5. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
 
-**下一步**（按序）：TURN 超时核清 → iOS T0 接线 → off-LAN 直连超时收缩（第 2 项）→ 三端真机基线。
+**既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
+- 24 个 golden 像素差异（`remote_golden_test.dart`）——字体/渲染环境。
+- 8 个 `relay_backend` / `relay_credit` / `relay_login_*` / `relay_logout_*`——version-mismatch、HTTP mock，改前改后都在。
+- 4 个 `remote_traffic` + `pairing` + 1 `network_resume_path`（并行交错误报，单跑通过）。
+
+**下一步**（按序）：TURN 超时核清 → off-LAN 直连超时收缩（第 2 项）→ 三端真机基线。
 
 ## Global Constraints
 
