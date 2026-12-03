@@ -29,7 +29,7 @@ Stream<void> networkKicks() {
       } catch (_) {
         // No plugin (tests, desktop without NetworkManager): resume-only.
       }
-      lifecycle = AppLifecycleListener(onResume: () {
+      void _resumeKick() {
         // T0: the foreground resume begins one recovery association. Any
         // prior association still open (no T7 send, no new resume yet) is
         // ended first and its record delivered — so a slow, never-acted-on
@@ -37,7 +37,16 @@ Stream<void> networkKicks() {
         // (above) do not start a trace — T0 is "回前台", not "网络变化".
         startRecoveryAssociation();
         controller.add(null);
-      });
+      }
+
+      lifecycle = AppLifecycleListener(onResume: _resumeKick);
+      // Cold start: the first subscriber attaches while the app is already
+      // resumed (process was killed by iOS after a long lock, then relaunched).
+      // No resume transition fires, so stamp T0 here — otherwise the recovery
+      // association never starts and T4−T0 / T6−T0 are measured from nothing.
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _resumeKick();
+      }
     },
     onCancel: () {
       unawaited(connectivity?.cancel());
