@@ -98,6 +98,8 @@
 - 拨号原因随每次连接请求传递。常规首次连接沿用直连优先；旧连接探活成功时继续复用。仅在前台探活失败后重建、冷启动恢复上次活跃会话两种情况下允许实验性 Relay 优先。两端以相同版本的共享包运行四组组合（快照优先开/关 × 恢复 Relay 优先开/关），用 T4、T6、T7 和中继流量分别归因。
 - 手机按账号、Host、会话持久化近期可渲染内容和连续历史位置。缓存支持冷启动首屏；新输出与可操作审批由本次 Host 快照校正。切换账号隔离数据，退出账号清理对应缓存。
 
+**后续选路实验（未实现，暂缓）。** 候选方案包括 LAN/P2P 与 Relay 并行竞速，以及先用 Relay 恢复业务、直连就绪后在同一逻辑会话内切换。若重启实验，须验证同一设备的控制连接不会互相替换、切路期间消息连续且指令只执行一次。当前已交付的选路行为及实测结果见[实施台账](../superpowers/plans/2026-12-01-ios-remote-session-recovery.md)。
+
 ### Host 会话跟踪与手机主卡
 
 拟新增 liveActivity/track，输入 sessionId，保留 managedAgent/trackLiveActivity 兼容旧客户端。Host 根据已认证的连接识别订阅设备。原生 DSH、Claude Code、Codex 均返回 runRef、state、revision、occurredAt、sinceMs、source。state 共七种：running、waiting_approval、waiting_input、done、failed、stopped、ended。沿用现有轮次时间与序号语义，无活跃轮次给出可识别结果；旧 Host 缺少新接口时，托管会话可回落旧接口。
