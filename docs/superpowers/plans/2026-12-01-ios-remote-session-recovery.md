@@ -64,21 +64,25 @@ spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲
 - 反馈：「切后台再回来，正文和侧边栏都显示正在连接，缓存没用上」。根因：注入点只在 `client == null` 分支，而切后台不杀进程时 relay 的 DshClient 对象还活着（内部自动重连），`client != null`；ChatController 后台 60s 被 autoDispose 回收，重新 build 出来是空 transcript，走普通「等快照」路径，缓存没被读。修正（commit `d1b1122`）：`_warmFirstScreen` 移到 build() 顶部，只要 `_transcript.items` 为空就预热，与 client 是否为 null 无关；`_warmFromCache` 的守卫改为「transcript 变非空就跳过」，防止晚到的缓存覆盖已到的快照。新增两个集成测试精确复现该路径（client 存活 + transcript 空 → 缓存上屏；新快照到达 → 完全替换，守卫挡住再预热）。
 - 反馈（同轮）：「侧边栏也要缓存，不然显示正在重连」+「当前明明断开了，侧边栏最下方还显示已连接」。拆成两件事：① 侧边栏**会话列表**无持久化——`sessionsProvider` 在 mux 重连时（`readListLiveConnectionProvider` → null）塌成空列表，抽屉显示「正在连接」。修正（commit `289c918`）：新增 `session_list_cache.dart`（store：`root/<account>/<host>.json`，wire 形状复用 `SessionSummary.fromJson`，大小护栏 + 损坏读 null + logout 清理），`sessions_state.dart` 在 `session/list` 成功后落盘、`conn == null` 分支读盘返回上次列表；55 个 sessions 相关测试全过。② 侧边栏**底部连接状态** stale——footer 读 `hostLinkStatusProvider`（`RelayHostLink._status`，传输层状态），由 relay 客户端的 `onState` 回调驱动。代码逻辑上 relay 报 `reconnecting` 时 `_status` 会变 `reconnecting`，但实测停在 `connected`，说明 relay 客户端在后台挂起/恢复时可能没发 `reconnecting` 事件。**未修**，需要真机复现时加打点确认 `onState` 是否触发，或读 dsh_remote 客户端的后台状态机。
 - 用户目标澄清（同轮）：「点进来能看到之前的对话记录，侧边栏能看到之前的对话（像微信），后续秒连 + 增量」。正文缓存 = 前者的会话内容侧（完成，含切后台路径修正）；列表缓存 = 前者的侧边栏侧（完成）；「秒连」= 之前的 relay 路径优化（完成）；「增量」= snapshot-first + background fill（完成）。微信模型的完整覆盖至此在代码层面闭环，剩余为 footer 状态 stale 与真机验收。
+- **冷启动竞态（commit `cc0637f`）**：用户实测「杀进程重开仍先显示连接中，连接好了记录才出」——写路径通、读路径未触发。根因：`relayAccountProvider` 冷启动时还在异步读凭据 + 向 Server 确认身份，`build()` 一次性读 `user.id` 得到 null，预热永久放弃。修正：`build()` 加 `ref.listen(relayAccountProvider.select(signedIn))`，账号就绪瞬间重跑预热；transcript 非空守卫保证先到的真实快照不被缓存覆盖。新增失败测试 `_DelayedRelay`（account 延迟 3 个事件轮才 ready、controller 先建）复现竞态，RED→GREEN。
+- **用户第二轮实测（2026-12-03）**：② 切后台再回来（不杀进程）正文 + 侧边栏列表都保留——**已生效**；① 杀进程重开——初测未生效即上述竞态，已修，**待重测**；③ 侧边栏底部状态 stale——模拟器无法断网，**留真机**。
+- **relay 连接耗时实测（2026-12-03，真机）**：走 relay 中继一次，App 显示「连接耗时 12302 ms，回落原因 LAN/P2P 直连超时」。该回落说明直连探测确实超时（蜂窝，或 Wi-Fi 未配对 LAN），Wi-Fi off-LAN 压缩（`1f7be5b`）的适用条件未命中，压缩逻辑没介入。12.3s ≈ directTimeout 8s + ICE 拉取 + relay 握手，仍在串行最坏路径内，但**未达秒连目标**，留三端基线一并定标。
 
-**未验证**：① 真机冷启动首屏 0ms 未实测（本机无模拟器可访问），需要真机 A/B；② `_persistSnapshot` 的触发点（真实 Host 快照到达后）未由集成测试覆盖，仅 store 单测 + 注入点静态确认；③ LRU 64 会话 / 2MB 文件大小为默认值，未依实测校准。
+**未验证**：① 冷启动首屏——写路径已在模拟器验证（连接成功后记录立即出现），读路径竞态已修（`cc0637f`）但**用户未重测**杀进程场景；② `_persistSnapshot` 的触发点（真实 Host 快照到达后）未由集成测试覆盖，仅 store 单测 + 注入点静态确认；③ LRU 64 会话 / 2MB 文件大小为默认值，未依实测校准。
 
 **未决**
-1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成（commits `7d1ef00` + `c9a92ea`）。
+1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成（commits `7d1ef00` + `c9a92ea` + `d1b1122` + `cc0637f`）。待用户重测杀进程场景。
 2. ~~会话列表持久化（侧边栏断线时仍显示之前的对话）~~ ✅ 完成（commit `289c918`）。
 3. **侧边栏底部连接状态 stale**（断开时还显示已连接）——`RelayHostLink._status` 未随 relay 客户端的重连翻转；需真机加打点确认 `onState` 是否触发，再修 dsh_remote 客户端的后台状态机。
-4. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
+4. **杀进程崩溃（flutter_webrtc teardown）**——`Runner-2026-12-02/03` 三份崩溃报告同一签名：`FlutterEngine dealloc` → `FlutterWebRTCPlugin.detachFromEngineForRegistrar:` 遍历 `peerConnection.dataChannels` 时混入 Swift `String`（data channel label），对其调 `setEventSink:` 抛 unrecognized selector → SIGABRT。**非本次恢复改动引入**（12-02 即有；崩溃栈无 Dart 帧）。已做本地补丁 `packages/flutter_webrtc/`（1.6.3 源码，Darwin engine-detach 字典迭代修复），`app/pubspec.yaml` 切到 `path: ../packages/flutter_webrtc`。**用户裁定暂缓提交**（2026-12-03），本地未跟踪，待验证补丁后统一入库。
+5. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
 
 **既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
 - 24 个 golden 像素差异（`remote_golden_test.dart`）——字体/渲染环境。
 - 8 个 `relay_backend` / `relay_credit` / `relay_login_*` / `relay_logout_*`——version-mismatch、HTTP mock，改前改后都在。
 - 4 个 `remote_traffic` + `pairing` + 1 `network_resume_path`（并行交错误报，单跑通过）。
 
-**下一步**（按序）：本地会话快照缓存 → 三端真机基线。
+**下一步**（按序）：用户重测杀进程冷启动（`cc0637f`）→ flutter_webrtc 本地补丁验证后提交 → 三端真机基线。
 
 ## Global Constraints
 
