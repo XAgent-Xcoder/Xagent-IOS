@@ -60,11 +60,18 @@ spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲
 
 **验证**：dsh_client serialize 2/2 全过；app store 8/8（round-trip、账号/Host 隔离、clearAccount、LRU、大小护栏、损坏文件读 null 不抛）；集成 4/4（warm-read 首屏、无缓存不崩、替换、logout 清理）；`flutter test test/state/ test/account/` 全绿；`flutter analyze` 5 个改动文件零 issue。LRU 曾出现读路径写 index 与写路径淘汰竞态的 flake，裁定 LRU 按最后写入序（内容刷新时刻）而非最后读取序，读路径不再碰 index。
 
+**用户实测反馈（2026-12-03，真机）与修正**：
+- 反馈：「切后台再回来，正文和侧边栏都显示正在连接，缓存没用上」。根因：注入点只在 `client == null` 分支，而切后台不杀进程时 relay 的 DshClient 对象还活着（内部自动重连），`client != null`；ChatController 后台 60s 被 autoDispose 回收，重新 build 出来是空 transcript，走普通「等快照」路径，缓存没被读。修正（commit `d1b1122`）：`_warmFirstScreen` 移到 build() 顶部，只要 `_transcript.items` 为空就预热，与 client 是否为 null 无关；`_warmFromCache` 的守卫改为「transcript 变非空就跳过」，防止晚到的缓存覆盖已到的快照。新增两个集成测试精确复现该路径（client 存活 + transcript 空 → 缓存上屏；新快照到达 → 完全替换，守卫挡住再预热）。
+- 反馈（同轮）：「侧边栏也要缓存，不然显示正在重连」+「当前明明断开了，侧边栏最下方还显示已连接」。拆成两件事：① 侧边栏**会话列表**无持久化——`sessionsProvider` 在 mux 重连时（`readListLiveConnectionProvider` → null）塌成空列表，抽屉显示「正在连接」。修正（commit `289c918`）：新增 `session_list_cache.dart`（store：`root/<account>/<host>.json`，wire 形状复用 `SessionSummary.fromJson`，大小护栏 + 损坏读 null + logout 清理），`sessions_state.dart` 在 `session/list` 成功后落盘、`conn == null` 分支读盘返回上次列表；55 个 sessions 相关测试全过。② 侧边栏**底部连接状态** stale——footer 读 `hostLinkStatusProvider`（`RelayHostLink._status`，传输层状态），由 relay 客户端的 `onState` 回调驱动。代码逻辑上 relay 报 `reconnecting` 时 `_status` 会变 `reconnecting`，但实测停在 `connected`，说明 relay 客户端在后台挂起/恢复时可能没发 `reconnecting` 事件。**未修**，需要真机复现时加打点确认 `onState` 是否触发，或读 dsh_remote 客户端的后台状态机。
+- 用户目标澄清（同轮）：「点进来能看到之前的对话记录，侧边栏能看到之前的对话（像微信），后续秒连 + 增量」。正文缓存 = 前者的会话内容侧（完成，含切后台路径修正）；列表缓存 = 前者的侧边栏侧（完成）；「秒连」= 之前的 relay 路径优化（完成）；「增量」= snapshot-first + background fill（完成）。微信模型的完整覆盖至此在代码层面闭环，剩余为 footer 状态 stale 与真机验收。
+
 **未验证**：① 真机冷启动首屏 0ms 未实测（本机无模拟器可访问），需要真机 A/B；② `_persistSnapshot` 的触发点（真实 Host 快照到达后）未由集成测试覆盖，仅 store 单测 + 注入点静态确认；③ LRU 64 会话 / 2MB 文件大小为默认值，未依实测校准。
 
 **未决**
 1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成（commits `7d1ef00` + `c9a92ea`）。
-2. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
+2. ~~会话列表持久化（侧边栏断线时仍显示之前的对话）~~ ✅ 完成（commit `289c918`）。
+3. **侧边栏底部连接状态 stale**（断开时还显示已连接）——`RelayHostLink._status` 未随 relay 客户端的重连翻转；需真机加打点确认 `onState` 是否触发，再修 dsh_remote 客户端的后台状态机。
+4. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
 
 **既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
 - 24 个 golden 像素差异（`remote_golden_test.dart`）——字体/渲染环境。
