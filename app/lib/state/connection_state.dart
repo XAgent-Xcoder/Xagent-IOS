@@ -236,14 +236,15 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
 });
 
 /// Status of a host's link for the UI (idle for 本机).
-final hostLinkStatusProvider = StreamProvider.autoDispose.family<HostLinkStatus, HostRef>((ref, host) async* {
+final hostLinkStatusProvider = StreamProvider.autoDispose.family<HostLinkStatus, HostRef>((ref, host) {
   final link = ref.watch(hostLinkProvider(host));
-  if (link == null) {
-    yield HostLinkStatus.idle;
-    return;
-  }
-  yield link.status;
-  yield* link.statuses;
+  if (link == null) return Stream.value(HostLinkStatus.idle);
+  return Stream<HostLinkStatus>.multi((controller) {
+    // Subscribe before reading the snapshot so a fast transition is retained.
+    final subscription = link.statuses.listen(controller.add, onError: controller.addError, onDone: controller.close);
+    controller.onCancel = subscription.cancel;
+    controller.add(link.status);
+  });
 });
 
 /// Display name of a host as currently known. iOS 是远程客户端：本机不是一个
