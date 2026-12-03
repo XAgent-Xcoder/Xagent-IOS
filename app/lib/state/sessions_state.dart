@@ -13,6 +13,7 @@ import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'read_list_cache.dart';
 import 'read_list_identity.dart';
+import 'session_list_cache.dart';
 import 'settings_state.dart';
 import 'workspaces_state.dart';
 
@@ -221,7 +222,13 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     _titleReads?.ref = r;
     if (conn == null) {
       _buildRead = null;
-      return r.read(readListCacheProvider).stamp(<SessionSummary>[], null, Object());
+      // No live list (cold start, a relay drop, or reconnecting): serve the
+      // last list this account+host cached on disk, so the drawer still shows
+      // the previous conversations instead of collapsing to "正在连接". The
+      // cached rows are explicitly stale/read-only (see drawerScopeProvider),
+      // and a successful session/list replaces them.
+      final cached = await _cachedSessionList(r, host);
+      return r.read(readListCacheProvider).stamp(cached, null, Object());
     }
     final identity = r.watch(readListIdentityProvider);
     // Only a waiting or sending archive has anything to retire; otherwise a
@@ -290,12 +297,37 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       // A list already in flight when deletion completed may still contain
       // the old row. Only a server-confirmed deletion adds this host's fence.
       _all = sessions.where((s) => !_deleted.contains(s.sessionId)).toList();
+      // Persist the authoritative list so a later disconnect or cold start can
+      // serve it from disk (the drawer's session-list cache).
+      unawaited(_persistSessionList(_all));
       final cache = r.read(readListCacheProvider);
       cache.stamp(sessions, identity, client);
       _origin = cache.origin(sessions);
       _readTitles(r, client);
     }
     return _visible();
+  }
+
+  /// Reads the last cached session list for this host, if any. Only relay hosts
+  /// are cached (local/SSH sessions are not remote-recoverable the same way, and
+  /// an unsigned-in relay has no account key).
+  Future<List<SessionSummary>> _cachedSessionList(Ref r, HostRef host) async {
+    if (host.kind != HostKind.relay) return const [];
+    final accountId = r.read(relayAccountProvider.select((a) => a.value?.user?.id));
+    if (accountId == null || accountId.isEmpty) return const [];
+    final cache = await r.read(sessionListCacheProvider.future);
+    return (await cache?.read(accountId, host.id)) ?? const [];
+  }
+
+  /// Writes the host's session list to disk. No-op for a host we don't cache.
+  Future<void> _persistSessionList(List<SessionSummary> sessions) async {
+    final host = _host;
+    if (host == null || host.kind != HostKind.relay) return;
+    if (sessions.isEmpty) return; // nothing to remember
+    final accountId = ref.read(relayAccountProvider.select((a) => a.value?.user?.id));
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionListCacheProvider.future);
+    await cache?.write(accountId, host.id, sessions);
   }
 
   /// Lists being read. An edge landing meanwhile reads the list once more

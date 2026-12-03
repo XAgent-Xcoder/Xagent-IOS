@@ -16,6 +16,7 @@ import '../remote/ssh/ssh_host_config.dart';
 import '../remote/ssh/ssh_transport.dart';
 import 'sessions_state.dart';
 import 'read_list_epoch.dart';
+import 'session_list_cache.dart';
 import 'session_snapshot_cache.dart';
 
 export '../remote/link_status.dart' show HostLinkStatus, HostLinkPhase, HostLinkStep, HostLinkError, HostLinkErrorKind;
@@ -721,8 +722,11 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
   Future<void> _clearCacheForCurrentAccount() async {
     final accountId = _now.user?.id;
     if (accountId == null || accountId.isEmpty) return;
-    final cache = await ref.read(sessionSnapshotCacheProvider.future);
-    await cache.clearAccount(accountId);
+    final snapshots = await ref.read(sessionSnapshotCacheProvider.future);
+    await snapshots.clearAccount(accountId);
+    // The drawer's session list is cached the same way: drop it too.
+    final lists = await ref.read(sessionListCacheProvider.future);
+    await lists?.clearAccount(accountId);
   }
 
   /// After the relay refused the login: back to the login card if the
