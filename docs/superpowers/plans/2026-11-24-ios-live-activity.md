@@ -304,3 +304,13 @@ iOS 15 模拟器/设备：无岛、不崩溃、通知照常。系统设置全局
 ## 二期（不在本计划内，记录边界）
 
 APNs `liveactivity` 推送链路：token 上报协议（`dsh/notify` 新增 `liveToken` 方法）、网关事件表、`content-state` / `end` 推送、`stale-date` 处理。依赖 Xagent 仓库的 Notification Gateway（协议草案已就绪，实现待建）。本计划已预留：`pushType: .token`、`pushTokenUpdates` 监听、四字段 ContentState、`revision` 乱序保护、widgetURL 点击入口。二期端到端验收：手机挂起后，电脑批准，岛自动恢复「运行中」。
+
+### 二期状态更新（2026-12-03，源码核对）
+
+上段「实现待建」已过时。三端代码核对：
+
+- **iOS**：`app/lib/state/host_live_activity_state.dart:71` 已接 `managedAgent/trackLiveActivity`（`fetchSnapshot`/`fetchWithClient`），`:87` 将活动 token 注册到 Server，`:101` 监听 `liveTokens` 事件流。一期代码里的 token 只 `debugPrint` 已替换为实际上报。
+- **Host**（Xagent 仓库）：`packages/plugin/src/managed-agent-backend.ts:413` 实现 `managedAgent/trackLiveActivity`，按已认证连接识别订阅设备，返回 runRef/state/revision/occurredAt/sinceMs/source。
+- **Server**（Xagent 仓库）：`apps/server/src/server.ts` 导入 `createApnsSender`，配置 APNs 后安装实际发送器。
+
+生产锁屏更新仍待端到端验收（手机挂起、电脑批准、岛恢复「运行中」）。原生 DSH 会话尚未接入 Host 跟踪链路。
