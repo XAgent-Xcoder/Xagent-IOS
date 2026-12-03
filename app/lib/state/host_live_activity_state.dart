@@ -132,7 +132,8 @@ final hostLiveActivityProvider =
 /// 2. 先打开空闲会话、再发送第一条消息——同一会话的 chatProvider.running 从
 ///    false 变 true 时重新求值，返回该会话。
 ///
-/// 只跟踪 managed 会话；原生 DSH 会话走一期的本地宠物卡。返回的会话交给
+/// 跟踪带 managedAgent.agentId 的会话（CC/Codex/原生 DSH 都带，Host 的
+/// liveActivitySource 对 'dsh' 同样返回 source）。返回的会话交给
 /// [_maybeStart]，由它查 Host 快照（没有活跃轮次时 Host 回 MANAGED_TURN_NOT_ACTIVE，
 /// 跟踪器据此不记录"已启动"，下一轮开始时这里再次变化并能重新触发）。
 final currentManagedRunningProvider = Provider<String?>((ref) {
@@ -166,7 +167,8 @@ Future<void> _maybeStart(Ref ref, String sessionId) async {
   if (!ref.read(appForegroundProvider)) return;
   final connection = ref.read(activeConnectionProvider).value;
   if (connection == null || connection.isLocal) return;
-  // 只跟踪 managed（Codex/ACP）会话；原生 DSH 会话走一期的本地宠物卡。
+  // 跟踪带 managedAgent.agentId 的会话（Codex/Claude/原生 DSH 都带，Host 的
+  // liveActivitySource 对 'dsh' 同样返回 source）。
   final managed = ref.read(managedSessionProvider(sessionId));
   if (managed == null) return;
   // Server 注册/轮换/结束订阅要账号 bearer。relayBackendProvider 生产上恒为

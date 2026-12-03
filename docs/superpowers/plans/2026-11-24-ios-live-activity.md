@@ -315,7 +315,7 @@ APNs `liveactivity` 推送链路：token 上报协议（`dsh/notify` 新增 `liv
 
 生产锁屏更新仍待端到端验收（手机挂起、电脑批准、岛恢复「运行中」）。
 
-**原生 DSH 会话的灵动岛（修正 2026-12-03，用户实测）**：iOS 上原生 DSH 会话**有**灵动岛，来自一期宠物卡路径，不是二期的 Host 跟踪链路。一期路径 `app/lib/state/live_activity_state.dart` 读 `petSignalsProvider`（runs/pending/focus），宠物信号在本机引擎之外也成立（iOS 上宠物是跨平台的伴侣功能，`localEngineSupportedProvider` 只门控 DSH 引擎的安装/启动/连接，不门控宠物）。所以原生 DSH 会话在跑时，宠物卡正常出灵动岛。二期 Host 跟踪链路（`host_live_activity_state.dart:156/168`）明确 `conn.isLocal || managed == null → return`，只覆盖远程托管（CC/Codex）会话。两条路径并存：原生 DSH → 一期宠物卡；CC/Codex → 二期 Host 跟踪。代码注释 `host_live_activity_state.dart:135` 写"原生 DSH 走一期本地宠物卡"是准确的；我此前说它"依赖本机引擎、iOS 上没有"是误判。
+**原生 DSH 会话的灵动岛（2026-12-03 用户实测推翻注释）**：用户在 iOS 上观察到**原生 DSH 会话显示的是新做的二期 Xagent 灵动岛**（Host 跟踪卡），而不是一期宠物卡。二期跟踪的实际门控是 `host_live_activity_state.dart:141` 的 `managedSessionProvider(session) != null`（即 Host 在会话投影里报告了 `agentId` 的会话），而非注释里写的"只跟踪 managed（CC/Codex）、原生 DSH 走一期"。**代码注释 `host_live_activity_state.dart:135/169` 已过时**——它假设原生 DSH 不带 `agentId`，但 Host 侧 `managed-agent-backend.ts` 的 `liveActivitySource(session.agentId)` 对原生 DSH 会话也返回 source，所以原生 DSH 同样走二期 Host 跟踪卡。我此前两轮都基于这条注释下结论（先说"没有灵动岛"、后说"走一期宠物卡"），均被实测推翻。准确状态：**原生 DSH 与 CC/Codex 一样走二期 Host 跟踪灵动岛**。代码佐证：Host 侧 `managed-agent-backend.ts:25` 的 `liveActivitySource(agentId)` 显式处理 `agentId === 'dsh' → 'dsh'`，即原生 DSH 会话的投影携带 `managedAgent.agentId = 'dsh'`，故 `isManagedAgent`（=`managedAgentId != null`，`models.dart:598`）为真、`managedSessionProvider` 返回非空、二期跟踪器激活，灵动岛卡的 `source` 标为 `'dsh'`。
 
 **二期待办**：
 - ~~token 秒锁屏后补登~~ **已完成**。`app/lib/notify/host_live_activity.dart:225` `_listenTokens` 是持续性监听器，`liveTokens` 流每次发 token 事件（含秒锁屏后系统轮换 token）都触发 `_registerToken` 重报；注册失败时 `_pendingToken` 保留，下次 start/reconcile 补登。
