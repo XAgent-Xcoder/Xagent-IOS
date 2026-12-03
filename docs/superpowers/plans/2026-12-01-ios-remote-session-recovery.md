@@ -10,11 +10,50 @@
 
 **Spec:** `docs/fork/2026-12-01-ios-remote-session-recovery.md`
 
+## 文档维护约定
+
+每完成或推进一个可验证的工作单元（一个 task、一次修复、一轮测量、一次方案裁定），**同一轮提交内**更新：
+
+1. 本文件的「进度记录」：任务状态、验证证据（命令 + 结果）、未决点、下一步。
+2. 本文件的「Global Constraints」：凡与约束相抵触的决定，必须在此处留下裁定记录，不允许静默改约束。
+3. Spec 中受影响的段落（状态头、相关条目）。
+
+**禁止**：只在聊天里汇报进度而不落盘；提交代码后把文档更新留到"以后再说"。
+
+## 进度记录（2026-12-02）
+
+**Task 1（T0–T7 打点）✅** — commit `9382c06`。recovery_trace_test 通过。
+**Task 2（feature flags）✅** — commit `9382c06`。原约束「flags 默认关」已被 Task 5 裁定推翻（见下），此处留痕。
+**Task 3（探测 RPC 去重）✅** — commit `9382c06`。tunnel_carrier_probe_test 通过。
+**Task 4（relay-first）✅ 但裁定有保留** — commit `9382c06`。
+- 测试文件实为 `packages/dsh_remote/test/relay_preferred_behavior_test.dart`（dsh_remote 侧），非本计划写的 dsh_client 路径——本计划的路径是错的。
+- A/B 实测：**relay-first 在同 Wi-Fi（LAN 可用）下比直连慢约 4.3 倍**，relay-fallback 链路本身可靠。据此裁定：`relayPreferred` 默认关（LAN 下直连仍最快）；**蜂窝恢复已配对 Host** 时改为 relay 打头（`remote_account.dart` 内联 reorder，commit `d6524e1`），跳过 LAN/P2P 不可达的 ICE 窗口。webrtc_transport_test 全过。
+- ⚠️ **待核**：串行 fallback 最坏耗时里只有 WebRTC 直连的 15 s 上限是源码确认的（webrtc_transport.dart:169），**TURN 路径的超时上限未直接核对**。在核清之前，不要引用任何"最坏 N 秒"的数字。
+**Task 5（snapshot-first 双位置）✅** — commit `9382c06`。snapshot_first_test 通过。裁定：`snapshotFirst` 默认 **开**（`d6524e1`）。理由：transcript 用 SplayTreeMap 按 seq 排序，无缺口时 snapshot-first 行为与旧的等 fill 流程完全一致，有缺口时严格更快，故为安全默认。
+**Task 6（交互就绪独立于 fill）✅ 无需改动** — commit `2bc94fe`。`_canControl` 本就独立于 fill 完成；此 task 是验证门禁，非实现。
+**Task 7（验收清单）✅ 清单已落地** — commit `4063627`。真机基线、定标、选路**全部未做**。
+
+**计划外修复 ✅** — commit `999ff6d`。侧边栏抽屉读快照先于订阅，广播流在竞态窗口内丢「已连接」事件，文案永久卡在"连接服务器…"。改为 Stream.multi 先 listen 再推快照。验证：analyze 干净 + 24 个 widget 测试通过。无针对该竞态的专属回归测试（逻辑由 sync:true 与 `_emit` 写序保证）——**待补**。
+
+**测量发现（影响验收解读）**：冷启动（kill→relaunch）不会自动重连远程 Host，只写 T0；恢复需要网络 kick 或显式 open()。A/B 的"snapshot-first 无效果"结果部分源于 Host 空闲态，**不能当作"优化无效"的证据**，解读时必须带这个前提。
+
+**脚手架清理 ✅** — `d6524e1` 同轮提交。arm 文件、实验 sink、debug print 已从正式包移除（recovery_observation.dart 已删，main.dart / recovery_trace.dart / mux.dart / session_api.dart / remote_account.dart 还原或剥离 print）。T0–T7 打点本体保留，是正式功能。
+
+**未决**
+1. iOS T0 打点目前只存在于实验脚手架，生产恢复路径（App resume handler）尚未接管。T0 在 iOS 上是"待接线"，不是"已完成"。
+2. Wi-Fi 下 off-LAN 恢复仍要付满 8 s 直连 ICE 才切 TURN/relay。候选：把已配对 Host 的直连超时缩到 1.5–2 s（同 LAN 不受影响）。需与第 1 项的 TURN 超时核清一起做。
+3. `relay_backend.resolveHost` 仍走整表 listHosts（spec 四端约定要求"零次列表查询"，首次发现除外）。内存表未命中时二次拉表、外层按旧 online 值提前拒绝的问题未动。
+4. 本地会话快照缓存（冷启动首屏 0 ms）未做。
+5. 真机三端（CC / Codex / DSH）基线 → 定标 → 选路：未启动。
+
+**下一步**（按序）：TURN 超时核清 → iOS T0 接线 → off-LAN 直连超时收缩（第 2 项）→ 三端真机基线。
+
 ## Global Constraints
 
 - Monotonic clock (`Stopwatch`, not `DateTime.now()`) for all T0–T7 stamps.
 - One recovery trace per association ID; a stale callback from an earlier attempt must not stamp a later attempt's T4/T5.
 - Feature flags default to **off** (original behavior). Toggling a flag off must cancel any in-flight work started under it.
+  **2026-12-02 裁定：已部分推翻。** `snapshotFirst` 默认开（`d6524e1`）——SplayTreeMap 按 seq 排序使其在无缺口时与旧流程等价、有缺口时严格更快，安全默认。`relayPreferred` 仍默认关，蜂窝恢复 relay 打头由 `remote_account.dart` 内联处理。原约束的适用对象现在只剩 relayPreferred。
 - Test resource budget: idle CPU / available memory at 1/3 (max 1/2).
 - Every task's changes are behind the feature flag unless the task is instrumentation (T0–T7) or the probe-budget fix, which are read-only.
 - The Xagent Host-side file `packages/plugin/src/managed-agent-backend.ts` is **not modified** in this plan; it is only read for the approval-atomicity contract.
