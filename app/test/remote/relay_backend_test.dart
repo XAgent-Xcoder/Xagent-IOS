@@ -50,6 +50,14 @@ void main() {
       expect(map('DEVICE_REVOKED').kind, HostLinkErrorKind.notLoggedIn);
     });
 
+    test('a removed host asks to recheck the account, not a terminal error', () {
+      // DEVICE_NOT_FOUND and DEVICE_REVOKED are the same signal: the host
+      // is no longer on this account. The connection_state listener only
+      // rechecks on notLoggedIn, so a terminal 'other' would silently leave
+      // the user stuck. DEVICE_NOT_FOUND must map to notLoggedIn.
+      expect(map('DEVICE_NOT_FOUND').kind, HostLinkErrorKind.notLoggedIn);
+    });
+
     test('a protocol or version mismatch stops with what to update', () {
       for (final code in ['PROTOCOL_MISMATCH', 'FRAME_TOO_LARGE']) {
         final e = map(code);

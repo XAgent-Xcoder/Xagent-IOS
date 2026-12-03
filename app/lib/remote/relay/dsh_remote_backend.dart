@@ -308,11 +308,10 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
   Future<DshClient> connectHost(RelayHost host, {RelayStateCallback? onState}) => _map(() async {
     var target = _hosts[host.id];
     if (target == null) {
-      await listHosts();
-      target = _hosts[host.id];
-    }
-    if (target == null) {
-      throw HostLinkError(HostLinkErrorKind.notLoggedIn, appL10n.remoteErrHostNotInAccount);
+      // Recovery of a known host: no full listing. account.connectHost fetches
+      // the one target descriptor (api.device) and does the authoritative
+      // presence + trust check itself, so a minimal stub is enough here.
+      target = remote.RemoteHost(id: host.id, name: host.name, platform: host.platform ?? '', online: true, trust: remote.RemoteHostTrust.unknown);
     }
     final loadCompactHistory = _loadCompactHistory;
     if (loadCompactHistory != null) account.compactHistory = await loadCompactHistory();
@@ -507,7 +506,7 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
     );
     return switch (failure.code) {
       'HOST_OFFLINE' => e(HostLinkErrorKind.hostOffline, appL10n.remoteErrHostOffline, retryable: true),
-      'DEVICE_NOT_FOUND' => e(HostLinkErrorKind.other, appL10n.remoteErrHostRemoved(name)),
+      'DEVICE_NOT_FOUND' => e(HostLinkErrorKind.notLoggedIn, appL10n.remoteErrHostRemoved(name)),
       'ACCOUNT_AUTH_REQUIRED' ||
       'DEVICE_REVOKED' ||
       'TOKEN_EXPIRED' when !failure.retryable => e(HostLinkErrorKind.notLoggedIn, appL10n.remoteErrRelaySignInExpired),
