@@ -15,3 +15,4 @@ tmp-screenshots/
 
 # Xcode build products (index, module cache, SPM checkout)
 .build-aps/
+xcuserdata/
