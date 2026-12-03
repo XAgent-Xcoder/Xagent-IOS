@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../diagnostics/app_error_log.dart';
@@ -462,6 +463,12 @@ class ChatController extends Notifier<ChatState> {
   /// keyed by the signed-in account's user id; other host kinds are not
   /// cached (their sessions are not remote-recoverable the same way).
   void _warmFirstScreen() {
+    // A rebuilt controller comes back with an empty transcript (the previous
+    // one was recycled in the background). Warm it from the local snapshot
+    // cache whether or not a client is already up: a connected client will
+    // replace the cached content with its authoritative snapshot, and a
+    // reconnecting one keeps the cached screen visible meanwhile.
+    if (_transcript.items.isNotEmpty) return;
     final host = ref.read(activeHostProvider);
     if (host.kind != HostKind.relay) return;
     final accountId = ref.read(relayAccountProvider).value?.user?.id;
@@ -472,8 +479,8 @@ class ChatController extends Notifier<ChatState> {
   Future<void> _warmFromCache(String accountId, String hostId) async {
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
     final frame = await cache.read(accountId, hostId, sessionId);
-    if (ref.read(activeConnectionProvider).value?.client != null) return; // a client landed
     if (frame == null) return;
+    if (_transcript.items.isNotEmpty) return; // a snapshot landed meanwhile
     final snapshot = parseFollowFrame(sessionId, frame);
     if (snapshot is! SessionSnapshotEvent) return;
     _transcript.apply(snapshot);
@@ -493,6 +500,22 @@ class ChatController extends Notifier<ChatState> {
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
     await cache.write(accountId, host.id, sessionId, event);
   }
+
+  /// The fresh Host snapshot applied to the transcript (the `_onSnapshot`
+  /// path), for tests: proves a warmed cache is replaced outright and the
+  /// re-warm guard then keeps the stale cache from clobbering the new window.
+  @visibleForTesting
+  void applySnapshot(SessionSnapshotEvent event) {
+    _transcript.apply(event);
+    _synchronized = event.isResync ? _synchronized : true;
+    _publish(freshSnapshot: true);
+    unawaited(_persistSnapshot(event));
+  }
+
+  /// Re-run the warm path for tests (the guard: a non-empty transcript must
+  /// not be overwritten by a stale cache).
+  @visibleForTesting
+  void warmFirstScreenForTest() => _warmFirstScreen();
 
   ChatController(this.sessionId);
 
@@ -651,16 +674,11 @@ class ChatController extends Notifier<ChatState> {
     });
     // Not connected is a screen state (the composer explains it), not an
     // error. What was loaded stays until a new snapshot replaces it.
-    if (client == null) {
-      // Cold start: no client yet, so fill the first screen from the local
-      // snapshot cache. The read is async file IO (microseconds), resolved
-      // deep inside the multi-second connect window; apply it to _transcript
-      // and republish only if we are still in the no-client window when it
-      // lands. The fresh Host snapshot replaces it outright when the
-      // connection connects.
-      _warmFirstScreen();
-      return _retained(loading: false);
-    }
+    // A rebuilt controller (the old one recycled in the background) starts
+    // empty: warm it from the local snapshot cache before waiting for a
+    // client, whether one is up or reconnecting.
+    _warmFirstScreen();
+    if (client == null) return _retained(loading: false);
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {
       _quiet = false;

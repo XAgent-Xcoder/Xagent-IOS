@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../remote/support/fake_relay.dart';
+import '../plugins/support/fake_plugin_host.dart';
 
 // Reuse the same no-client pattern as cache_state_test.dart: a connection
 // provider that yields null until the test flips it.
@@ -40,6 +41,11 @@ class _FixedRelay extends RelayAccountController {
     user: RelayUser(id: 'u1', displayName: 'Test'),
   );
 }
+
+/// A client over a [FakePluginCarrier] whose mux only answers `$events`
+/// (no `session/follow` first frame). This is the reconnecting-but-not-yet-
+/// back state: `client != null`, `_listen` is waiting on `mux.ready()`.
+DshClient _client() => DshClient.withCarrier(FakePluginCarrier());
 
 SessionSnapshotEvent _snapshot({int records = 3}) => SessionSnapshotEvent(
   sessionId: 's1',
@@ -168,5 +174,66 @@ void main() {
     }
     expect(await cache.read('u1', 'mac', 's1'), isNull, reason: 'the signed-out account\'s cache was dropped');
     expect(await cache.read('u1', 'mac', 's2'), isNull, reason: 'every session in the account is dropped, not just one');
+  });
+
+  test('client present but transcript empty: the cache still warms the screen', () async {
+    // 切后台再回来：relay 客户端对象还活着（内部自动重连），client != null，
+    // 但 ChatController 在后台被 autoDispose 回收，重新 build 出来是空 transcript。
+    // 缓存必须在这个分支也预热，否则正文一直空白等到重连成功才上屏。
+    final fake = _client();
+    addTearDown(fake.close);
+    container.read(_connection.notifier).set(HostConnection(
+      client: fake,
+
+      isLocal: false,
+      kind: HostKind.relay,
+      hostId: 'mac',
+    ));
+    await _until(() => container.read(relayAccountProvider).value != null, what: 'relay account resolves');
+    await cache.write('u1', 'mac', 's1', _snapshot());
+
+    // Kick the controller. client is present, so it does NOT take the
+    // client == null early return — yet the transcript is still empty.
+    container.read(chatProvider('s1'));
+    // The default return is _retained(loading: _transcript.items.isEmpty).
+    await _until(() => container.read(chatProvider('s1')).items.isNotEmpty, what: 'warm-read publishes cached items');
+
+    final warmed = container.read(chatProvider('s1'));
+    expect(warmed.items.whereType<UserChatItem>().length, 2, reason: 'cached user messages render even with a live client');
+    expect(warmed.title, 'cached title');
+  });
+
+  test('a fresh snapshot replaces the warmed cache; the guard then blocks a re-warm', () async {
+    final fake = _client();
+    addTearDown(fake.close);
+    container.read(_connection.notifier).set(HostConnection(
+      client: fake,
+
+      isLocal: false,
+      kind: HostKind.relay,
+      hostId: 'mac',
+    ));
+    await _until(() => container.read(relayAccountProvider).value != null, what: 'relay account resolves');
+    await cache.write('u1', 'mac', 's1', _snapshot(records: 2));
+    container.read(chatProvider('s1'));
+    await _until(() => container.read(chatProvider('s1')).items.isNotEmpty, what: 'warm-read publishes cached items');
+
+    // The Host's real follow delivers a different window (3 records): the
+    // transcript clears and re-applies it — the warm-read's 2-record window is
+    // gone, not merged (the middle gap a merge would leave is invisible to
+    // the existing upward paging, so replace is the only safe semantics).
+    final notifier = container.read(chatProvider('s1').notifier);
+    notifier.applySnapshot(_snapshot(records: 3));
+    await _until(() => container.read(chatProvider('s1')).items.isNotEmpty, what: 'fresh snapshot settles');
+    final replaced = container.read(chatProvider('s1'));
+    expect(replaced.items.whereType<UserChatItem>().length, 2, reason: 'the new window has its own 2 user messages');
+
+    // The guard: a re-warm now sees a non-empty transcript and must NOT
+    // overwrite the fresh content with the stale cache.
+    await cache.write('u1', 'mac', 's1', _snapshot(records: 1)); // a different, stale window
+    notifier.warmFirstScreenForTest();
+    await pumpEventQueue();
+    final stillFresh = container.read(chatProvider('s1'));
+    expect(stillFresh.items.whereType<UserChatItem>().length, 2, reason: 'stale cache did not replace the fresh snapshot');
   });
 }
