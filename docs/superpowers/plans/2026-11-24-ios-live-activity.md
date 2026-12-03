@@ -313,4 +313,13 @@ APNs `liveactivity` 推送链路：token 上报协议（`dsh/notify` 新增 `liv
 - **Host**（Xagent 仓库）：`packages/plugin/src/managed-agent-backend.ts:413` 实现 `managedAgent/trackLiveActivity`，按已认证连接识别订阅设备，返回 runRef/state/revision/occurredAt/sinceMs/source。
 - **Server**（Xagent 仓库）：`apps/server/src/server.ts` 导入 `createApnsSender`，配置 APNs 后安装实际发送器。
 
-生产锁屏更新仍待端到端验收（手机挂起、电脑批准、岛恢复「运行中」）。原生 DSH 会话尚未接入 Host 跟踪链路。
+生产锁屏更新仍待端到端验收（手机挂起、电脑批准、岛恢复「运行中」）。
+
+**原生 DSH 会话的灵动岛（修正 2026-12-03，用户实测）**：iOS 上原生 DSH 会话**有**灵动岛，来自一期宠物卡路径，不是二期的 Host 跟踪链路。一期路径 `app/lib/state/live_activity_state.dart` 读 `petSignalsProvider`（runs/pending/focus），宠物信号在本机引擎之外也成立（iOS 上宠物是跨平台的伴侣功能，`localEngineSupportedProvider` 只门控 DSH 引擎的安装/启动/连接，不门控宠物）。所以原生 DSH 会话在跑时，宠物卡正常出灵动岛。二期 Host 跟踪链路（`host_live_activity_state.dart:156/168`）明确 `conn.isLocal || managed == null → return`，只覆盖远程托管（CC/Codex）会话。两条路径并存：原生 DSH → 一期宠物卡；CC/Codex → 二期 Host 跟踪。代码注释 `host_live_activity_state.dart:135` 写"原生 DSH 走一期本地宠物卡"是准确的；我此前说它"依赖本机引擎、iOS 上没有"是误判。
+
+**二期待办**：
+- ~~token 秒锁屏后补登~~ **已完成**。`app/lib/notify/host_live_activity.dart:225` `_listenTokens` 是持续性监听器，`liveTokens` 流每次发 token 事件（含秒锁屏后系统轮换 token）都触发 `_registerToken` 重报；注册失败时 `_pendingToken` 保留，下次 start/reconcile 补登。
+- 点击岛跳回原会话的冷启动解析（spec 要求冷启动后能用持久化映射或经授权的 Host 查询解析到原会话——未逐项核对实现状态）
+- 无有效活动绑定时转普通 APNs 提醒兜底（spec 要求，未逐项核对实现状态）
+- 浏览空闲会话时保留当前运行卡（A 运行时看空闲 B，B 查询失败/迟到均保留 A——spec 要求，未逐项核对实现状态）
+- Widget 文案双语（按系统语言切——未逐项核对实现状态）
