@@ -232,6 +232,40 @@ void main() {
       expect(host.handshakes.single, isNot(host.rtcOffers.single));
     });
 
+    test('off-LAN Wi-Fi recovery of a paired host: 2 s direct probe, TURN skipped, server timeout not honored', () async {
+      // Wi-Fi route: direct candidates first, relay last. The first connect
+      // (a first-ever pairing, alreadyPaired=false) succeeds over the LAN and
+      // pins the host key.
+      account.preferredTransports = () async => const [
+        RemoteTransportMode.lan,
+        RemoteTransportMode.p2p,
+        RemoteTransportMode.turn,
+        RemoteTransportMode.relay,
+      ];
+      network.outcome = FakeRtcOutcome.open;
+      final first = await connect();
+      expect(first.remoteCarrier!.state!.transport, 'lan');
+      await first.close();
+      // The Server sends its 15 s NAT-traversal wait window. Set it explicitly
+      // so the test proves the client ignores it on the fast-fail path.
+      server.webrtcFallbackTimeoutMs = 15000;
+      // Second connect: the host is now pinned (alreadyPaired=true) and
+      // off-LAN Wi-Fi (preferred.first == lan), so the direct probe is 2 s,
+      // TURN is skipped, and the Server's 15 s is not honored.
+      network.outcome = FakeRtcOutcome.silent;
+      final stopwatch = Stopwatch()..start();
+      final client = await connect();
+      await _eventually(() => client.remoteCarrier!.state!.transport == 'relay');
+      stopwatch.stop();
+      expect(client.remoteCarrier!.state!.transport, 'relay');
+      // Exactly one fallback (directTimeout); no turnTimeout means TURN was
+      // skipped entirely.
+      expect(fallbacks, ['directTimeout'], reason: 'off-LAN fast-fail skips the TURN round');
+      // 2 s direct probe + relay attach should be well under 5 s; honoring the
+      // Server's 15 s would push the total past 17 s.
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)), reason: 'the 2 s probe was used, not the Server-inflated 15 s');
+    });
+
     test('a late native creation falls back and disposes its peer without sending an offer', () async {
       final gate = Completer<void>();
       network.creationGate = gate.future;

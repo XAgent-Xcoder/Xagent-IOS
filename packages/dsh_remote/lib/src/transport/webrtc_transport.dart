@@ -50,6 +50,13 @@ class WebRtcTransport implements SecureHandshakeTransport {
   /// negotiation deadline; the Server's `webrtcFallbackTimeoutMs` wins when
   /// longer, within a 15 s safety ceiling.
   ///
+  /// [honorServerTimeout] false keeps the deadline at the caller's [timeout]
+  /// and ignores a longer `webrtcFallbackTimeoutMs`. The Server value is a
+  /// NAT-traversal wait-window suggestion for first-time cross-network
+  /// pairing; an already-paired host recovered off-LAN must not be held to it
+  /// — a 2 s direct probe that times out falls through to the plain Relay,
+  /// and the Client's own budget is the right ceiling there.
+  ///
   /// Throws [WebRtcUnavailable] when no DataChannel opened, and the
   /// [RemoteTransportException] of the Control socket when that one failed;
   /// either way [control] is closed.
@@ -60,10 +67,11 @@ class WebRtcTransport implements SecureHandshakeTransport {
     Duration timeout = const Duration(seconds: 8),
     Duration iceServersTimeout = const Duration(seconds: 10),
     bool relayOnly = false,
+    bool honorServerTimeout = true,
   }) async {
     final transport = WebRtcTransport._(control).._relayOnly = relayOnly;
     try {
-      await transport._negotiate(connector, iceServers, timeout, iceServersTimeout);
+      await transport._negotiate(connector, iceServers, timeout, iceServersTimeout, honorServerTimeout);
       return transport;
     } on Object catch (error) {
       await transport._abort();
@@ -132,6 +140,7 @@ class WebRtcTransport implements SecureHandshakeTransport {
     Future<List<RemoteIceServer>> Function(String connectionId) fetchIceServers,
     Duration localTimeout,
     Duration iceServersTimeout,
+    bool honorServerTimeout,
   ) async {
     final opening = _opening = Completer<void>();
     // Awaited below; failures may land before that.
@@ -163,8 +172,11 @@ class WebRtcTransport implements SecureHandshakeTransport {
             !servers.any((s) => s.urls.any((u) => RegExp(r'^turns?:', caseSensitive: false).hasMatch(u.trim()))))) {
       throw const WebRtcUnavailable('No negotiated TURN server is available.', turnUnavailable: true);
     }
-    final server = _control.webrtcFallbackTimeout;
-    // Honor the Server budget only within a finite local safety ceiling.
+    // The Server value is a NAT-traversal wait-window suggestion for
+    // first-time cross-network pairing. An already-paired recovery must not
+    // be held to it: a short direct probe that times out falls through to the
+    // plain Relay, and the client's own budget is the right ceiling there.
+    final server = honorServerTimeout ? _control.webrtcFallbackTimeout : null;
     final requested = server != null && server > localTimeout ? server : localTimeout;
     final timeout = requested > const Duration(seconds: 15) ? const Duration(seconds: 15) : requested;
     final RemotePeerConnection peer;

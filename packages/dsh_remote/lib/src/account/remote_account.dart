@@ -1685,8 +1685,25 @@ class RemoteAccount {
     final skipDirect = _directCooldown[hostId]?.isAfter(now) ?? false;
     final skipTurn = _turnCooldown[hostId]?.isAfter(now) ?? false;
     RemoteNetworkFallbackReason? reason = skipDirect ? RemoteNetworkFallbackReason.directRecentlyFailed : null;
+    // Off-LAN Wi-Fi recovery of an already-paired host: the direct LAN/P2P
+    // window is nearly certain to miss (the Host is not on this Wi-Fi's
+    // subnet), yet the serial strategy would hold it for the full direct ICE
+    // timeout plus a second TURN round, then fall through to the plain Relay.
+    // Compress that path: a 2 s direct probe, skip the TURN stage, compress
+    // the TURN-credential fetch, and do not let the Server's NAT-traversal
+    // wait-window suggestion (webrtcFallbackTimeoutMs) inflate the 2 s back to
+    // its 15 s ceiling. Same-LAN direct still wins in ~0.8 s; a first-ever
+    // pairing (user has not yet confirmed trust) keeps the conservative full
+    // budget, where a possibly-shared home LAN genuinely wants direct.
+    final offLanFastFail = alreadyPaired && preferred.first == RemoteTransportMode.lan;
+    final directProbeTimeout = offLanFastFail ? const Duration(seconds: 2) : directTimeout;
+    final iceFetchTimeout = offLanFastFail ? const Duration(seconds: 2) : iceServersTimeout;
+
     var wantDirect = !skipDirect && preferred.any((p) => p == RemoteTransportMode.lan || p == RemoteTransportMode.p2p);
-    var wantTurn = !skipTurn && preferred.contains(RemoteTransportMode.turn);
+    // The fast-fail path skips TURN entirely: a direct that could not reach the
+    // LAN in 2 s will not reach it via TURN any faster, and building a second
+    // WebRTC Control connection for a TURN round only adds a full timeout.
+    var wantTurn = !offLanFastFail && !skipTurn && preferred.contains(RemoteTransportMode.turn);
     // Credentials belong to a connectionId. A failed direct-stage lookup
     // must not suppress a fresh lookup on the separately authorized TURN stage.
     Future<List<RemoteIceServer>> fetchIce(String id) => api.turnCredentials(token, id);
@@ -1710,8 +1727,9 @@ class RemoteAccount {
           control: control,
           connector: connector,
           iceServers: fetchIce,
-          timeout: directTimeout,
-          iceServersTimeout: iceServersTimeout,
+          timeout: directProbeTimeout,
+          iceServersTimeout: iceFetchTimeout,
+          honorServerTimeout: !offLanFastFail,
         );
         return _TransportSelection(rtc, reason);
       } on WebRtcUnavailable catch (error) {
