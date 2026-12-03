@@ -335,9 +335,11 @@ class RelayHostLink implements HostLink, NetworkInspectableHostLink {
     if (host == null) {
       throw HostLinkError(HostLinkErrorKind.notLoggedIn, appL10n.remoteErrHostNotFound);
     }
-    if (!host.online) {
-      throw HostLinkError(HostLinkErrorKind.hostOffline, appL10n.remoteErrHostOffline, retryable: true);
-    }
+    // The cached `online` flag is a snapshot from the last listing, not
+    // authoritative presence. The backend's connectHost (api.device) checks
+    // live presence and throws HOST_OFFLINE when the host is actually down.
+    // Rejecting here on the cached value would fail a live host whose list
+    // entry was stale.
     final previous = _client;
     _client = null;
     if (previous != null) unawaited(previous.close().catchError((_) {}));

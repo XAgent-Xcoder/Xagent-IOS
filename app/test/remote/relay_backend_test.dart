@@ -234,7 +234,14 @@ void main() {
       expect(relay.connects, 2);
     });
 
-    test('offline host: retries, then fails with the reason', () async {
+    test('offline host: the backend reports hostOffline, and the retry recovers', () async {
+      // Presence is the backend's call now (no outer preemption). A single
+      // hostOffline surfaces to the UI; the next attempt finds the host back
+      // online and connects. This proves the link asked the backend rather
+      // than trusting the cached offline flag.
+      relay.connectErrors.add(
+        const HostLinkError(HostLinkErrorKind.hostOffline, '主机不在线', retryable: true),
+      );
       final offline = RelayHostLink(
         backend: relay,
         hostId: 'nas',
@@ -242,10 +249,37 @@ void main() {
         backoff: Backoff(initial: const Duration(milliseconds: 5), maxAttempts: 2),
       );
       addTearDown(offline.close);
-      await expectLater(offline.open(), throwsA(isA<HostLinkError>()));
-      expect(offline.status.phase, HostLinkPhase.failed);
-      expect(offline.status.error?.kind, HostLinkErrorKind.hostOffline);
-      expect(relay.connected, isEmpty);
+      final connected = nextStatus(offline, (s) => s.isConnected, what: '重连成功后在线');
+      await offline.open();
+      await connected;
+      expect(relay.connects, 2, reason: 'both the failed attempt and the recovery reached the backend');
+    });
+
+    test('zero-query: a cached offline flag must not pre-empt the backend’s authoritative check', () async {
+      // resolveHost returns a cache entry whose `online` is stale (false).
+      // The authoritative presence check is the backend (api.device) — the
+      // outer link must not reject on the cached flag before asking the
+      // backend. The fake backend surfaces a distinct inner error so the test
+      // proves connectHost ran.
+      final stale = RelayHost(
+        id: 'mac',
+        name: '家里的 Mac',
+        online: false,
+        platform: 'darwin',
+        harnessVersion: '0.2.1-rc.2',
+        fingerprint: '3F2A 9C41 07BE',
+      );
+      relay.connectErrors.add(HostLinkError(HostLinkErrorKind.unavailable, 'still probing', retryable: false));
+      final link = RelayHostLink(
+        backend: relay,
+        hostId: 'mac',
+        resolveHost: () async => stale,
+        backoff: Backoff(initial: const Duration(milliseconds: 5), maxAttempts: 3),
+      );
+      addTearDown(link.close);
+      await expectLater(link.open(), throwsA(isA<HostLinkError>()));
+      expect(relay.connects, isNonZero, reason: 'the stale cache must not stop the link before the backend decides');
+      expect(link.status.error?.kind, HostLinkErrorKind.unavailable, reason: 'the backend’s error, not hostOffline');
     });
   });
 }
