@@ -18,6 +18,8 @@ import 'sessions_state.dart';
 import 'read_list_epoch.dart';
 import 'session_list_cache.dart';
 import 'session_snapshot_cache.dart';
+import 'login_sheet.dart';
+import 'platform_state.dart' show isIosProvider;
 
 export '../remote/link_status.dart' show HostLinkStatus, HostLinkPhase, HostLinkStep, HostLinkError, HostLinkErrorKind;
 export '../remote/ssh/ssh_transport.dart' show PresentedHostKey;
@@ -521,6 +523,20 @@ final urlOpenerProvider = Provider<UrlOpener>(
   },
 );
 
+/// 登录页容器。iOS 走原生 ASWebAuthenticationSession（`dsh/auth` 通道，
+/// `DshGoChannels.swift` 呈现）；非 iOS 或没有原生侧时 `show` 返回 null，
+/// 控制器回落到 [urlOpenerProvider] 打开外部浏览器（行为与改动前一致）。
+/// 桌面/测试宿主上必须返回 const 的 [LoginSheet.unsupported]——构造
+/// [PlatformLoginSheet] 会调 MethodChannel（`setMethodCallHandler`），桌面没有
+/// 原生侧就抛 MissingPluginException，在已完成的测试里变成未处理异常。
+/// 测试 override 这个 provider 注入假实现，覆盖四种 sheet 场景。
+final loginSheetProvider = Provider<LoginSheet>((ref) {
+  if (!ref.watch(isIosProvider)) return LoginSheet.unsupported;
+  final sheet = PlatformLoginSheet();
+  ref.onDispose(sheet.dispose);
+  return sheet;
+});
+
 class RelayAccountState {
   const RelayAccountState({
     this.available = false,
@@ -659,6 +675,11 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
     final epoch = ++_epoch;
     ref.read(readListCredentialEpochProvider.notifier).advance();
     state = AsyncData(_now.copyWith(loggingIn: true, error: () => null));
+    StreamSubscription<String>? sheetClosed;
+    // The presentation id of the login sheet currently on screen; only its own
+    // dismissal cancels THIS login (评审点 4: a stale close from a superseded
+    // login never matches).
+    String? sheetId;
     try {
       final session = await openSession();
       // Cancellation may finish this future before the browser returns, or
@@ -670,22 +691,39 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
       }
       _login = session;
       state = AsyncData(_now.copyWith(loginUrl: () => session.loginUrl));
-      final opened = await ref.read(urlOpenerProvider)(session.loginUrl);
-      if (!_isCurrent(epoch, backend)) return;
-      if (!opened) {
-        state = AsyncData(_now.copyWith(error: () => appL10n.stateHostBrowserFailed));
+      // iOS: App 内系统授权页。用户下滑授权页（或网页重定向回 callback scheme）
+      // 取消这次登录。只响应与当前呈现 id 匹配的 close——登录早已成功、或这是被
+      // 顶替登录的迟到 close 时 id 不匹配，不会误取消（评审点 4）。
+      // 非 iOS / 无原生侧: 回落到外部浏览器，那里没有 close 事件可监听。
+      final sheet = ref.read(loginSheetProvider);
+      if (ref.read(isIosProvider)) {
+        sheetClosed = sheet.closed.listen((id) {
+          if (_login == null) return;
+          if (id != sheetId) return;
+          cancelLogin();
+        });
       }
+      final String? opened = ref.read(isIosProvider)
+          ? await sheet.show(session.loginUrl)
+          : (await ref.read(urlOpenerProvider)(session.loginUrl) ? 'external' : null);
+      if (!_isCurrent(epoch, backend)) return;
+      if (opened == null) {
+        // 呈现失败：结束这次登录并允许立即重试（不再傻等轮询）。
+        cancelLogin();
+        if (ref.mounted) state = AsyncData(_now.copyWith(error: () => appL10n.stateHostBrowserFailed));
+        return;
+      }
+      sheetId = opened;
       final user = await session.completed;
       if (!_isCurrent(epoch, backend)) return;
-      var failed = false;
-      final hosts = await backend.listHosts(refresh: true).catchError((Object _) {
-        failed = true;
-        return const <RelayHost>[];
-      });
-      if (!_isCurrent(epoch, backend)) return;
-      state = AsyncData(
-        _now.copyWith(user: () => user, hosts: hosts, hostsFailed: failed, loggingIn: false, loginUrl: () => null),
-      );
+      // 登录成功：立即切到已登录，不等 listHosts（主机列表留给账号页/远程页
+      // 各自的 refresh 触发）。系统授权页此时仍挂着（ASWeb 无程序化 dismiss）；
+      // 用户随后下滑触发的 close 携带的就是这个 _sheetId，但此刻 _login 已在
+      // finally 清空，被上面的 _login == null 守卫忽略，不会误判为取消。
+      state = AsyncData(_now.copyWith(user: () => user, loggingIn: false, loginUrl: () => null));
+      // refresh() 在 state 写完之后再调——它检查 _now.signedIn，先调会在 user 写入前
+      // 提前返回，listHosts 永远不跑，登录后的主机列表就出不来。
+      unawaited(refresh());
     } catch (e) {
       if (!_isCurrent(epoch, backend)) return;
       state = AsyncData(
@@ -696,6 +734,7 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
         ),
       );
     } finally {
+      unawaited(sheetClosed?.cancel());
       if (_isCurrent(epoch, backend)) _login = null;
     }
   }

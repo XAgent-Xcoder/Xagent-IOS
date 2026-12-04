@@ -9,6 +9,20 @@
 import Flutter
 import UIKit
 import UserNotifications
+import AuthenticationServices
+
+/// ASWebAuthenticationSession 的呈现上下文。UIKit 对 `ASWebAuthenticationPresentationContextProviding`
+/// 的类型符合声明在这个 SDK 版本里编译器认不到（ObjC 头文件不体现 Swift overlay 的 conformance），
+/// 所以不赋 UIWindowScene / UIWindow，自己写一个最小实现：返回当前 key window。
+final class DshAuthPresentationContext: NSObject, ASWebAuthenticationPresentationContextProviding {
+  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+    // UIWindowScene.windows（iOS 15+）替代废弃的 UIApplication.windows。
+    UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap(\.windows)
+      .first(where: \.isKeyWindow) ?? UIWindow()
+  }
+}
 
 /// FlutterStreamHandler 的实现：事件通道 onListen 时把 sink 存下来。
 /// DshGoChannels 用它接 taps/actions（onListen 回调里记录 sink），通用桩用它
@@ -48,12 +62,16 @@ final class DshGoChannels {
   private let shareChannel: FlutterMethodChannel
   private let filesChannel: FlutterMethodChannel
   private let diagnosticsChannel: FlutterMethodChannel
+  private let authChannel: FlutterMethodChannel
   private let binaryMessenger: FlutterBinaryMessenger
   private let stubChannelNames: [String]
   private var tapSink: FlutterEventSink?
   private var actionSink: FlutterEventSink?
   private var liveTokenSink: FlutterEventSink?
   private var stashedLaunchLink: String?
+  /// presentationContextProvider 是 weak——临时实例会被立刻释放，授权页弹不出来。
+  /// 强持有正在进行的登录会话的上下文，completion 时移除。
+  private var authContexts = Set<DshAuthPresentationContext>()
 
   /// 通知被点开：载荷从通知自身的 userInfo 取（冷启动后内存 map 已丢，但
   /// UNNotificationRequest 还在），推给 dsh/notify/taps。
@@ -88,6 +106,7 @@ final class DshGoChannels {
     shareChannel = FlutterMethodChannel(name: "dsh/share", binaryMessenger: messenger)
     filesChannel = FlutterMethodChannel(name: "dsh/files", binaryMessenger: messenger)
     diagnosticsChannel = FlutterMethodChannel(name: "dsh/diagnostics", binaryMessenger: messenger)
+    authChannel = FlutterMethodChannel(name: "dsh/auth", binaryMessenger: messenger)
     // Android 专属：本地引擎、手机操控、小组件、启动视频、快捷方式、动态色、更新、统计、
     // 媒体、宠物、island、声音、native-files/media、性能、web-files（WKWebView 自管）。
     stubChannelNames = [
@@ -122,6 +141,7 @@ final class DshGoChannels {
     wireShare()
     wireFiles()
     wireDiagnostics()
+    wireAuth()
   }
 
   // ── 通用桩 ──────────────────────────────────────────────────────────
@@ -306,6 +326,45 @@ final class DshGoChannels {
       case "collectSystemIme": result(nil) // Dart 侧 fromNative(nil) → failure，安全
       case "cancelSystemIme": result(nil)
       default: result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  // ── dsh/auth：App 内登录页（ASWebAuthenticationSession）──────────────
+  // 设备流登录的完成由 Dart 侧轮询判定，不依赖网页重定向回 callback scheme。
+  // 用户下滑关闭系统授权页（或网页意外重定向回 callback）时，completion 触发，
+  // 这里把当时的呈现 id 推回 Dart，Dart 按 id 配对取消对应登录。
+  private func wireAuth() {
+    authChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterMethodNotImplemented); return }
+      switch call.method {
+      case "show":
+        let args = call.arguments as? [String: Any]
+        guard let urlString = args?["url"] as? String,
+              let id = args?["id"] as? String,
+              let url = URL(string: urlString) else {
+          result(false)
+          return
+        }
+        // 完成时把当时的呈现 id 推回 Dart，按 id 配对取消对应登录；同时移除对
+        // 呈现上下文的强引用（weak 属性只借指针，不持有，否则内存泄漏）。
+        let context = DshAuthPresentationContext()
+        self.authContexts.insert(context)
+        let completion: ASWebAuthenticationSession.CompletionHandler = { [weak self] _, _ in
+          self?.authContexts.remove(context)
+          self?.authChannel.invokeMethod("closed", arguments: id)
+        }
+        let session = ASWebAuthenticationSession(
+          url: url,
+          callbackURLScheme: url.scheme,
+          completionHandler: completion
+        )
+        session.presentationContextProvider = context
+        session.prefersEphemeralWebBrowserSession = true
+        session.start()
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
       }
     }
   }
