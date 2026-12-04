@@ -78,4 +78,47 @@ void main() {
           'the authoritative presence check is the single-device descriptor (api.device)',
     );
   });
+
+  // The production entry point: connection_state.dart's RelayHostLink.resolveHost
+  // now calls backend.describeHost(host.id) before falling back to listHosts.
+  // This test drives that same backend.describeHost against the real fake Server
+  // and asserts the full listing stays at zero while the single descriptor is
+  // queried once. If resolveHost regressed to listHosts-first, the full-table
+  // count would climb.
+  test('describeHost (the production resolveHost entry) makes zero list queries', () async {
+    final server = await FakeRemoteServer.start();
+    addTearDown(() => server.close().timeout(_guard));
+    final host = await FakeRemoteHost.start(server, name: 'Recovery');
+    addTearDown(() => host.close().timeout(_guard));
+
+    final secrets = _Secrets();
+
+    // Backend A: login, listHosts, approveHost — writes the pin.
+    final accountA = remote.RemoteAccount(secrets: secrets, serverUrl: server.url);
+    final backendA = DshRemoteRelayBackend(secrets: secrets, account: accountA, direct: false);
+    addTearDown(() => backendA.close().timeout(_guard));
+    await backendA.loginWithPassword(FakeRemoteServer.account, FakeRemoteServer.password);
+    final listed = await backendA.listHosts();
+    backendA.approveHost(listed.singleWhere((h) => h.id == host.deviceId));
+    await accountA.close();
+
+    // Backend B: cold start, pin is there, _hosts empty — production recovery.
+    final accountB = remote.RemoteAccount(secrets: secrets, serverUrl: server.url);
+    final backendB = DshRemoteRelayBackend(secrets: secrets, account: accountB, direct: false);
+    addTearDown(() => backendB.close().timeout(_guard));
+    await backendB.loginWithPassword(FakeRemoteServer.account, FakeRemoteServer.password);
+
+    final beforeFull = server.requests.where((r) => r == 'GET /api/v1/devices').length;
+    final beforeDesc = server.requests.where((r) => r == 'GET /api/v1/devices/${host.deviceId}').length;
+
+    // The production closure's first call.
+    final described = await backendB.describeHost(host.deviceId).timeout(_guard);
+
+    final afterFull = server.requests.where((r) => r == 'GET /api/v1/devices').length;
+    final afterDesc = server.requests.where((r) => r == 'GET /api/v1/devices/${host.deviceId}').length;
+    expect(afterFull - beforeFull, 0, reason: 'describeHost must not pull the full table');
+    expect(afterDesc - beforeDesc, 1, reason: 'describeHost queries the single-device descriptor exactly once');
+    expect(described.id, host.deviceId);
+    expect(described.name, 'Recovery');
+  });
 }

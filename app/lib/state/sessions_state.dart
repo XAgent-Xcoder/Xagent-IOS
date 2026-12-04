@@ -197,6 +197,21 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     ref.listen(companionSessionFilterProvider, (_, _) {
       if (state.hasValue && !state.isLoading) state = AsyncData(_visible());
     });
+    // Cold-start race (the sidebar list's version of cc0637f's chat fix): a
+    // relay host's build() runs before the async account resolves, so the
+    // conn==null branch reads an empty cache and returns. When the account
+    // lands and we are still on a cached (conn==null) list, re-read the disk
+    // cache and publish it; a live list replaces it the moment the relay mux
+    // comes up.
+    ref.listen(
+      relayAccountProvider.select((a) => a.value?.signedIn ?? false),
+      (previous, signedIn) {
+        if (!signedIn) return;
+        if (ref.read(readListLiveConnectionProvider) != null) return; // a live list owns the drawer now
+        if (ref.read(activeHostProvider).kind != HostKind.relay) return;
+        unawaited(_warmSessionList());
+      },
+    );
     final seq = ++_loadSeq;
     final host = ref.watch(activeHostProvider);
     if (host != _host) {
@@ -306,6 +321,24 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       _readTitles(r, client);
     }
     return _visible();
+  }
+
+  /// Re-reads the on-disk session list for the active relay host and publishes
+  /// it when we are still on a cached (no-live-list) drawer. The account
+  /// resolved after build() ran, so the build's conn==null branch saw an empty
+  /// account and returned an empty cache; this is the second read. A live list
+  /// replaces it the instant it lands.
+  Future<void> _warmSessionList() async {
+    if (!ref.mounted) return;
+    if (ref.read(readListLiveConnectionProvider) != null) return; // replaced already
+    if (ref.read(activeHostProvider).kind != HostKind.relay) return;
+    final host = ref.read(activeHostProvider);
+    final cached = await _cachedSessionList(ref, host);
+    if (cached.isEmpty) return;
+    if (!ref.mounted) return;
+    if (ref.read(readListLiveConnectionProvider) != null) return; // replaced during the read
+    _all = cached;
+    if (state.hasValue && !state.isLoading) state = AsyncData(_visible());
   }
 
   /// Reads the last cached session list for this host, if any. Only relay hosts

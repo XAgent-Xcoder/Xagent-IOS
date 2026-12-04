@@ -19,6 +19,7 @@ class LiveSnapshot {
     required this.revision,
     required this.occurredAt,
     this.sinceMs,
+    this.source,
   });
 
   final String runRef;
@@ -26,6 +27,10 @@ class LiveSnapshot {
   final int revision;
   final int occurredAt;
   final int? sinceMs;
+
+  /// The Host's `liveActivitySource` for this run ('dsh', 'claude', 'codex').
+  /// Older Hosts (the managedAgent/trackLiveActivity path) do not report it.
+  final String? source;
 
   /// done / failed / stopped / ended：终态。Server 据此推送终态卡 + 延迟 end。
   bool get isTerminal =>
@@ -42,21 +47,48 @@ final class TurnChangedException implements Exception {
   String toString() => 'TurnChangedException';
 }
 
-/// Host `managedAgent/trackLiveActivity`：device id 由 Host 从已认证连接上下文解析，
-/// 永不出现在请求体。[DshRemoteException.code == 'TURN_CHANGED'] 抛 [TurnChangedException]。
+/// Host `liveActivity/track`（统一入口，覆盖原生 DSH / Claude Code / Codex），
+/// 旧 Host 回退到 `managedAgent/trackLiveActivity`。device id 由 Host 从已认证连接
+/// 上下文解析，永不出现在请求体。`TURN_CHANGED` 抛 [TurnChangedException]；
+/// 无活跃轮次的 `TURN_NOT_ACTIVE`（新）/ `MANAGED_TURN_NOT_ACTIVE`（旧）由
+/// [LiveActivityTracker._resolve] 识别并解除跟踪，这里原样抛出。
 Future<LiveSnapshot> trackLiveActivity(DshClient client, String sessionId) async {
+  final request = {'request': {'sessionId': sessionId}};
   Object? value;
   try {
-    value = await client.rpc.call('managedAgent/trackLiveActivity', {'request': {'sessionId': sessionId}});
+    value = await client.rpc.call('liveActivity/track', request);
   } on DshRemoteException catch (error) {
     if (error.code == 'TURN_CHANGED') throw const TurnChangedException();
-    rethrow;
+    // An older Host that lacks the unified endpoint refuses it; fall back to
+    // the managedAgent path and preserve its error semantics.
+    if (!_isMethodMissing(error)) rethrow;
+    try {
+      value = await client.rpc.call('managedAgent/trackLiveActivity', request);
+    } on DshRemoteException catch (fallbackError) {
+      if (fallbackError.code == 'TURN_CHANGED') throw const TurnChangedException();
+      rethrow;
+    }
   }
+  return _parseSnapshot(value, 'liveActivity/track');
+}
+
+/// The endpoint is refused because the Host does not implement it (an older
+/// plugin): fall back to the managedAgent path rather than surfacing the
+/// refusal as a live-activity failure.
+bool _isMethodMissing(DshRemoteException error) {
+  final code = error.code;
+  return code == 'METHOD_NOT_ALLOWED' ||
+      code == 'METHOD_NOT_FOUND' ||
+      code == 'gateway/method-not-found' ||
+      code == 'gateway/not-found';
+}
+
+LiveSnapshot _parseSnapshot(Object? value, String endpoint) {
   final map = value is Map ? value : const <Object?, Object?>{};
   final runRef = map['runRef'] is String ? map['runRef'] as String : null;
   final state = map['state'] is String ? map['state'] as String : null;
   if (runRef == null || runRef.isEmpty || state == null || state.isEmpty) {
-    throw const DshProtocolException('managedAgent/trackLiveActivity returned no snapshot');
+    throw DshProtocolException('$endpoint returned no snapshot');
   }
   return LiveSnapshot(
     runRef: runRef,
@@ -64,6 +96,7 @@ Future<LiveSnapshot> trackLiveActivity(DshClient client, String sessionId) async
     revision: (map['revision'] as num?)?.toInt() ?? 0,
     occurredAt: (map['occurredAt'] as num?)?.toInt() ?? 0,
     sinceMs: (map['sinceMs'] as num?)?.toInt(),
+    source: map['source'] is String ? map['source'] as String : null,
   );
 }
 
@@ -100,6 +133,11 @@ class LiveActivityTracker {
   String? _activeRunRef;
   String? _sessionId;
   String? _host;
+  /// Whether the bound run reached a terminal state (done/failed/stopped/ended).
+  /// The sticky card-switch only keeps A's card when A is still active; a
+  /// terminal A is about to be ended by the Server's delayed push, so B may take
+  /// its place.
+  bool _activeTerminal = false;
   /// 当前轮次最近一次收到的真实 activityId（ActivityKit 系统 ID），供切走时 /end。
   String? _activeActivityId;
   /// 最近一次收到的 token 三元组，注册失败时暂存，reconcile/start 时补登。
@@ -110,6 +148,10 @@ class LiveActivityTracker {
   /// 当前被跟踪的 runRef；null 表示没有活动跟踪（未建卡或已解除）。
   String? get activeRunRef => _activeRunRef;
 
+  /// The bound run reached a terminal state (done/failed/stopped/ended). The
+  /// sticky card-switch keeps A's card only while A is still active.
+  bool get activeRunRefIsTerminal => _activeTerminal;
+
   bool get _isCurrent => _sessionId != null && _stopped == false;
 
   /// 正在跟踪（建卡成功且未 stop / untrack）。已停止或未建卡时 false——控制器
@@ -118,13 +160,16 @@ class LiveActivityTracker {
   bool get isTracking => _isCurrent && _activeRunRef != null;
 
   /// 取快照。遇 TURN_CHANGED 重解析一次（Host 登记许可期间可能换轮）；两次都换轮则
-  /// 抛出让调用方知道。本轮已结束（MANAGED_TURN_NOT_ACTIVE，Host 已清 capture）时解除
-  /// 跟踪并返回 null——重试路径也走 [_resolve]，所以重试中报出的 MANAGED_TURN_NOT_ACTIVE
-  /// 同样被正确解除，不会以裸异常泄漏出去。
+  /// 抛出让调用方知道。本轮已结束（无活跃轮次：新 Host 的 `TURN_NOT_ACTIVE` 或旧
+  /// Host 的 `MANAGED_TURN_NOT_ACTIVE`）时解除跟踪并返回 null——重试路径也走
+  /// [_resolve]，所以重试中报出的无活跃轮次同样被正确解除，不会以裸异常泄漏出去。
+  ///
+  /// [peek] 为真时（粘性换卡的只读探查）：不触发 [_untrack]（避免提前拆掉 A 的卡），
+  /// 也不抛 TURN_CHANGED，只返回快照或 null。
   ///
   /// [client] 非 null 时优先用 [_fetchWithClient]（重连后换了 client 实例）；否则用
   /// 绑定到首次连接的 [_fetchSnapshot]。没有 client 时沿用原连接，行为不变。
-  Future<LiveSnapshot?> _resolve(String sessionId, {required bool reResolve, DshClient? client}) async {
+  Future<LiveSnapshot?> _resolve(String sessionId, {required bool reResolve, DshClient? client, bool peek = false}) async {
     Future<LiveSnapshot> doFetch() async => client != null && _fetchWithClient != null
         ? _fetchWithClient!(client, sessionId)
         : _fetchSnapshot(sessionId);
@@ -132,17 +177,22 @@ class LiveActivityTracker {
       return await doFetch();
     } on TurnChangedException {
       // TURN_CHANGED：Host 在登记许可期间换了轮次。重试一次（不再重试，避免无限循环）。
-      // 重试也走 [_resolve]，所以重试中报出的 MANAGED_TURN_NOT_ACTIVE 同样被解除，不裸抛。
+      // 重试也走 [_resolve]，所以重试中报出的无活跃轮次同样被解除，不裸抛。
       if (!reResolve) rethrow;
-      return _resolve(sessionId, reResolve: false, client: client);
+      return _resolve(sessionId, reResolve: false, client: client, peek: peek);
     } on DshRemoteException catch (error) {
-      if (error.code == 'MANAGED_TURN_NOT_ACTIVE') {
-        _untrack(); // 本轮已结束：卡由 Server 延迟 end 展示，这里恢复本地推送。
+      if (error.code == 'TURN_NOT_ACTIVE' || error.code == 'MANAGED_TURN_NOT_ACTIVE') {
+        if (!peek) _untrack(); // 本轮已结束：卡由 Server 延迟 end 展示，这里恢复本地推送。
         return null;
       }
       rethrow;
     }
   }
+
+  /// 粘性换卡的只读探查：只查 B 的快照、不建卡、不拆 A。返回 null 表示 B 无活跃
+  /// 轮次或本轮已结束；非 null 表示有可跟踪的轮次（可能已是终态，由调用方判断）。
+  Future<LiveSnapshot?> peek(String sessionId, {DshClient? client}) =>
+      _resolve(sessionId, reResolve: true, client: client, peek: true);
 
   /// 前台发起/查看一轮 managed 会话。取快照建卡，开始监听 token 注册。
   /// 无论是否终态都先监听 token 再建卡：首帧即 done 的新卡也要注册 token，
@@ -151,17 +201,28 @@ class LiveActivityTracker {
   /// [client] 非 null 时用 [_fetchWithClient] 取快照（重连后换了 client 实例）；
   /// 否则用绑定到首次连接的 [_fetchSnapshot]。
   ///
-  /// 返回是否真的建卡成功（拿到快照）。调用方据此决定是否记录"该会话已在跟踪"——
-  /// 快照前就记录的话，首次查询没有活跃轮次时，之后会一直跳过同一会话。
-  Future<bool> start({required String host, required String sessionId, DshClient? client}) async {
+  /// [preFetched] 粘性换卡的探查快照：bridge 已经查过这个会话的快照（peek），
+  /// 直接用它建卡，不再重查一次。
+  Future<bool> start({
+    required String host,
+    required String sessionId,
+    DshClient? client,
+    LiveSnapshot? preFetched,
+  }) async {
     _sessionId = sessionId;
     _host = host;
     _stopped = false;
     _activeRunRef = null;
     _activeActivityId = null;
-    final snapshot = await _resolve(sessionId, reResolve: true, client: client);
+    final LiveSnapshot? snapshot;
+    if (preFetched != null) {
+      snapshot = preFetched;
+    } else {
+      snapshot = await _resolve(sessionId, reResolve: true, client: client);
+    }
     if (!_isCurrent || snapshot == null) return false;
     _activeRunRef = snapshot.runRef;
+    _activeTerminal = snapshot.isTerminal;
     _listenTokens(); // 建卡前先接好 token 监听：首帧就是 done 的卡也要注册 token。
     _hostLive(host: host, sessionId: sessionId, snapshot: snapshot);
     _registerPendingToken();
@@ -195,6 +256,7 @@ class LiveActivityTracker {
     } else {
       _hostLive(host: host, sessionId: sessionId, snapshot: snapshot);
     }
+    _activeTerminal = snapshot.isTerminal; // keep the sticky-switch guard current.
     _registerPendingToken(); // 回前台：补登之前注册失败的 token。
   }
 

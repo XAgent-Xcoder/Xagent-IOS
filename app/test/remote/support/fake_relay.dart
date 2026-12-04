@@ -59,6 +59,23 @@ class FakeRelayBackend implements RelayBackend {
     return user == null ? const [] : hosts;
   }
 
+  /// `describeHost` calls, in order (the zero-listing recovery path).
+  final List<String> described = [];
+
+  /// What [describeHost] returns for a known host; null means "not found".
+  RelayHost? Function(String id)? describeResult;
+
+  @override
+  Future<RelayHost> describeHost(String hostId) async {
+    described.add(hostId);
+    final found = describeResult?.call(hostId) ??
+        (hosts.where((h) => h.id == hostId).firstOrNull);
+    if (found == null) {
+      throw const HostLinkError(HostLinkErrorKind.notLoggedIn, 'remote host not found');
+    }
+    return found;
+  }
+
   @override
   void approveHost(RelayHost host) => approved.add(host.id);
 

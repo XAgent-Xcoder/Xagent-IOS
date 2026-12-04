@@ -207,9 +207,13 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
       final link = RelayHostLink(
         backend: backend,
         hostId: host.id,
-        // Fresh presence straight from the server (the account list on the
-        // remote page refreshes on its own).
+        // Fresh presence straight from the server: a single-Host descriptor,
+        // no full listing. Recovery of a paired host is one api.device call
+        // instead of GET /api/v1/devices plus N per-host descriptors. Falls
+        // back to the listing only if the descriptor comes back empty.
         resolveHost: () async {
+          final described = await backend.describeHost(host.id);
+          if (described.id == host.id) return described;
           final hosts = await backend.listHosts(refresh: true);
           for (final h in hosts) {
             if (h.id == host.id) return h;

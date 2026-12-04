@@ -154,6 +154,11 @@ abstract class RelayBackend {
   /// Hosts on the account with live presence. [refresh] bypasses caches.
   Future<List<RelayHost>> listHosts({bool refresh = false});
 
+  /// One Host's descriptor without a full listing: a single `api.device`
+  /// call, zero `GET /api/v1/devices`. Recovery of a paired host uses this;
+  /// the authoritative presence check is still the connect-phase `api.device`.
+  Future<RelayHost> describeHost(String hostId);
+
   /// The person confirmed [host]'s fingerprint: pin it on the next connect,
   /// but only if the Host still presents exactly that key.
   void approveHost(RelayHost host);
@@ -217,6 +222,9 @@ class UnavailableRelayBackend implements RelayBackend {
 
   @override
   Future<List<RelayHost>> listHosts({bool refresh = false}) async => const [];
+
+  @override
+  Future<RelayHost> describeHost(String hostId) => Future.error(_error);
 
   @override
   void approveHost(RelayHost host) {}

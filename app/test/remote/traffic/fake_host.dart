@@ -731,6 +731,12 @@ class TrafficRelayBackend implements RelayBackend {
   }
 
   @override
+  Future<RelayHost> describeHost(String hostId) async {
+    host.meter.record('rest host', up: 300, down: 900, messages: 0);
+    return RelayHost(id: relayHost.id, name: relayHost.name, online: host.online, platform: relayHost.platform);
+  }
+
+  @override
   void approveHost(RelayHost host) {}
 
   @override

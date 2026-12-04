@@ -131,6 +131,7 @@ class DshMux {
   bool _closed = false;
   bool _everConnected = false;
   Future<void>? _connecting;
+  int _dialEpoch = 0;
   Timer? _retryTimer;
   Timer? _readyTimer;
   Object? _lastError;
@@ -209,7 +210,12 @@ class DshMux {
       _handleLoss(link, const DshCarrierLostException('reconnect requested'));
       unawaited(link.close(4000, 'reconnect requested'));
     }
-    _ensureConnecting();
+    // Start a fresh dial on a new epoch. This must NOT go through
+    // [_ensureConnecting]: a dial can be stuck in openLink (a socket that died
+    // while suspended), and _ensureConnecting would no-op on the in-flight
+    // future instead of superseding it. Bumping the epoch here discards the
+    // stuck attempt when it wakes up.
+    _startDial();
   }
 
   /// Opens one logical stream. The `open` frame is sent once a generation is
@@ -276,15 +282,34 @@ class DshMux {
   void _ensureConnecting() {
     if (_closed || _connecting != null || _link != null) return;
     if (_retryTimer?.isActive ?? false) return;
-    _connecting = _connectOnce().whenComplete(() => _connecting = null);
+    _startDial();
   }
 
-  Future<void> _connectOnce() async {
+  /// Starts a fresh dial on a new epoch. The epoch is bumped before
+  /// [connectOnce] so an in-flight attempt that wakes up after a [reconnect]
+  /// sees its epoch has moved and discards its link. The `whenComplete` only
+  /// clears [_connecting] when it still owns that slot, so a superseded dial
+  /// finishing late cannot clobber the current attempt.
+  void _startDial() {
+    if (_closed || _link != null) return;
+    final epoch = ++_dialEpoch;
+    Future<void>? completion;
+    completion = _connectOnce(epoch).whenComplete(() {
+      if (identical(_connecting, completion)) _connecting = null;
+    });
+    _connecting = completion;
+  }
+
+  Future<void> _connectOnce(int epoch) async {
     _setState(_everConnected ? DshConnectionState.reconnecting : DshConnectionState.connecting);
     final DshMuxLink link;
     try {
       link = await carrier.openLink(options);
     } on DshHttpException catch (error) {
+      // A reconnect superseded this dial while openLink was in flight (the
+      // carrier abandoned its stuck opener). The fresh dial owns the state
+      // machine now; do not refuse or reschedule for this dead one.
+      if (_dialEpoch != epoch || _closed) return;
       _lastError = error;
       if (error.isUnauthorized || error.isForbidden) {
         _refuse(error);
@@ -293,12 +318,22 @@ class DshMux {
       _scheduleRetry();
       return;
     } on DshCarrierRefusedException catch (error) {
+      if (_dialEpoch != epoch || _closed) return;
       _lastError = error;
       _refuse(error);
       return;
     } on DshException catch (error) {
+      if (_dialEpoch != epoch || _closed) return;
       _lastError = error;
       _scheduleRetry();
+      return;
+    }
+    // A reconnect (or close) superseded this dial while openLink was in
+    // flight — e.g. a socket that died while the app was suspended. Discard
+    // the late link; the superseding reconnect already owns the fresh dial, so
+    // do not start another one here.
+    if (_dialEpoch != epoch || _closed) {
+      unawaited(link.close(4001, 'superseded dial'));
       return;
     }
     if (_closed) {

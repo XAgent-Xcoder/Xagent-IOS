@@ -362,8 +362,21 @@ class RemoteServerApi {
 
   final Uri serverUrl;
   final Duration timeout;
-  final HttpClient _http;
+  HttpClient _http;
   final bool _ownsClient;
+
+  /// Drops the idle keep-alive pool and opens a fresh [HttpClient]. iOS
+  /// suspends the process while locked; the sockets it parked in the pool
+  /// wake up half-dead, and writing into one blocks until the TCP-level
+  /// timeout. Call this before a (re)connect after suspension so the new
+  /// session never reuses a stale pooled socket. A caller-supplied client
+  /// (tests, embedded) is returned as-is — the owner manages its pool.
+  void resetConnections() {
+    if (!_ownsClient) return;
+    final stale = _http;
+    _http = HttpClient()..connectionTimeout = timeout;
+    stale.close(force: true);
+  }
 
   Future<void> health() async {
     final body = asMap(await _request('GET', '/health'));

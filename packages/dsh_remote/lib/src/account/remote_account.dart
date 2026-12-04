@@ -1286,6 +1286,39 @@ class RemoteAccount {
     if (pins.remove(hostId) != null) await _savePins(pins);
   }
 
+  /// The authoritative single-Host descriptor, with no full listing. A paired
+  /// host's recovery uses this instead of [listHosts]: one `api.device` call,
+  /// zero `GET /api/v1/devices`. Trust is computed from the stored pin; a
+  /// missing `online` presence is not an offline verdict — the connect phase's
+  /// own `api.device` call is authoritative, so a descriptor that reports no
+  /// presence still hands back an (online) host for that check to settle.
+  Future<RemoteHost> describeHost(String hostId) => _guard(() async {
+    final peer = await _withToken((token) => api.device(token, hostId));
+    final pins = await _loadPins();
+    final pin = pins[hostId];
+    final key = peer.role == 'host' && identityKeyPattern.hasMatch(peer.identityKey) ? peer.identityKey : null;
+    final trust = key == null
+        ? RemoteHostTrust.unknown
+        : pin == null
+        ? RemoteHostTrust.unpinned
+        : pin.identityKey == key
+        ? RemoteHostTrust.pinned
+        : RemoteHostTrust.keyChanged;
+    return RemoteHost(
+      id: peer.deviceId,
+      name: peer.name,
+      platform: peer.platform,
+      online: peer.online ?? true,
+      trust: trust,
+      harnessVersion: peer.harnessVersion,
+      pluginVersion: peer.clientVersion,
+      lastSeenAt: peer.lastSeenAt,
+      identityKey: key,
+      pinnedIdentityKey: pin?.identityKey,
+      membershipId: peer.membershipId,
+    );
+  });
+
   Future<Map<String, _Pin>> _loadPins() async {
     final cached = _pins;
     if (cached != null) return cached;
@@ -1444,6 +1477,11 @@ class RemoteAccount {
         RemoteFailure('ACCOUNT_AUTH_REQUIRED', 'Sign in to the remote Server first.', retryable: false),
       );
     }
+    // Every fresh session begins with token/HTTP calls. After a suspend→resume
+    // the parked keep-alive sockets are half-dead; drop the pool first so a
+    // reconnect never blocks writing into a stale one (Task 3, 0ms immediate
+    // redial). A no-op for a caller-supplied HTTP client.
+    api.resetConnections();
     final staleToken = previous?.code == 'TOKEN_EXPIRED' || previous?.code == 'AUTH_INVALID';
     var token = await accessToken(forceRefresh: staleToken);
 
@@ -1509,7 +1547,7 @@ class RemoteAccount {
     unawaited(
       rpc.done.then((reason) {
         if (!reason.retryable || reason.code == 'CLIENT_CLOSED') return;
-        final until = DateTime.now().add(const Duration(seconds: 45));
+        final until = DateTime.now().add(const Duration(minutes: 30));
         switch (transport is WebRtcTransport ? transport.actualMode ?? transport.mode : transport.mode) {
           case RemoteTransportMode.lan || RemoteTransportMode.p2p:
             _directCooldown[host.id] = until;
@@ -1634,7 +1672,7 @@ class RemoteAccount {
   /// then the Relay. Each failed stage gets a fresh authorized connection:
   /// the Host may still hold state for the old one. Noise always starts only
   /// after the final data plane is chosen. Recent failures skip the bad path
-  /// for 45 seconds; a changed native network hint clears that cooldown.
+  /// for 30 minutes; a changed native network hint clears that cooldown.
   Future<_TransportSelection> _connectTransport(
     String token,
     String hostId,
@@ -1661,19 +1699,6 @@ class RemoteAccount {
     if (preferred.isNotEmpty && preferred.first != RemoteTransportMode.relay) {
       preferred = [...preferred.where((p) => p != RemoteTransportMode.relay), RemoteTransportMode.relay];
     }
-    // Cellular recovery of an already-paired host (no LAN candidate first):
-    // direct LAN/P2P is unreachable off-LAN, so relay-first skips the wasted
-    // ICE window. Wi-Fi recovery and first-ever pairings keep the original
-    // direct-first order.
-    if (alreadyPaired &&
-        preferred.isNotEmpty &&
-        preferred.first != RemoteTransportMode.lan &&
-        preferred.first != RemoteTransportMode.relay) {
-      preferred = [
-        RemoteTransportMode.relay,
-        ...preferred.where((p) => p != RemoteTransportMode.relay),
-      ];
-    }
     final hintKey = preferred.map((p) => p.name).join(',');
     final oldHint = _networkHints[hostId];
     _networkHints[hostId] = hintKey;
@@ -1685,34 +1710,44 @@ class RemoteAccount {
     final skipDirect = _directCooldown[hostId]?.isAfter(now) ?? false;
     final skipTurn = _turnCooldown[hostId]?.isAfter(now) ?? false;
     RemoteNetworkFallbackReason? reason = skipDirect ? RemoteNetworkFallbackReason.directRecentlyFailed : null;
-    // Off-LAN Wi-Fi recovery of an already-paired host: the direct LAN/P2P
-    // window is nearly certain to miss (the Host is not on this Wi-Fi's
-    // subnet), yet the serial strategy would hold it for the full direct ICE
-    // timeout plus a second TURN round, then fall through to the plain Relay.
-    // Compress that path: a 2 s direct probe, skip the TURN stage, compress
-    // the TURN-credential fetch, and do not let the Server's NAT-traversal
-    // wait-window suggestion (webrtcFallbackTimeoutMs) inflate the 2 s back to
-    // its 15 s ceiling. Same-LAN direct still wins in ~0.8 s; a first-ever
-    // pairing (user has not yet confirmed trust) keeps the conservative full
-    // budget, where a possibly-shared home LAN genuinely wants direct.
-    final offLanFastFail = alreadyPaired && preferred.first == RemoteTransportMode.lan;
-    final directProbeTimeout = offLanFastFail ? const Duration(seconds: 2) : directTimeout;
-    final iceFetchTimeout = offLanFastFail ? const Duration(seconds: 2) : iceServersTimeout;
+    // Recovery of an already-paired host (isRecovery): the network has been
+    // seen before on this device, so the conservative first-pairing budget
+    // (8–15 s direct + STUN/TURN, Server-inflated) is wasted on paths that
+    // just failed or are physically unreachable. Cellular recovery skips WebRTC
+    // entirely (direct LAN/P2P is unreachable off-LAN). Wi-Fi or unknown-route
+    // recovery keeps wantDirect (a same-LAN direct still wins in ~0.8 s) but
+    // compresses it to a 1.5–2 s probe, skips TURN, and does not let the
+    // Server's NAT-traversal window inflate the probe. First-ever pairings
+    // (!isRecovery) keep the full conservative ladder where a possibly-shared
+    // home LAN genuinely wants direct.
+    final isRecovery = alreadyPaired; // carrier.everConnected not reachable here.
+    final cellularRoute = isRecovery && !preferred.contains(RemoteTransportMode.lan);
+    // A route containing lan (Wi-Fi or unknown): compress direct to 2 s,
+    // skip TURN, do not honor Server timeout, and use empty ICE credentials
+    // to skip the cloud turnCredentials HTTP request entirely — same-LAN
+    // host candidates reach the peer without them.
+    final wifiRecovery = isRecovery && preferred.contains(RemoteTransportMode.lan);
+    final directProbeTimeout = wifiRecovery ? const Duration(seconds: 2) : directTimeout;
+    final iceFetchTimeout = wifiRecovery ? const Duration(milliseconds: 0) : iceServersTimeout;
 
     var wantDirect = !skipDirect && preferred.any((p) => p == RemoteTransportMode.lan || p == RemoteTransportMode.p2p);
-    // The fast-fail path skips TURN entirely: a direct that could not reach the
-    // LAN in 2 s will not reach it via TURN any faster, and building a second
-    // WebRTC Control connection for a TURN round only adds a full timeout.
-    var wantTurn = !offLanFastFail && !skipTurn && preferred.contains(RemoteTransportMode.turn);
-    // Credentials belong to a connectionId. A failed direct-stage lookup
-    // must not suppress a fresh lookup on the separately authorized TURN stage.
-    Future<List<RemoteIceServer>> fetchIce(String id) => api.turnCredentials(token, id);
+    if (cellularRoute) wantDirect = false;
+    var wantTurn = !skipTurn && preferred.contains(RemoteTransportMode.turn);
+    if (isRecovery) wantTurn = false; // skip TURN stage on all recovery paths.
+    // Empty ICE callback skips the cloud turnCredentials HTTP request; the
+    // same-LAN host candidate reaches the peer without TURN servers.
+    Future<List<RemoteIceServer>> fetchIce(String id) =>
+        wifiRecovery ? Future.value(const <RemoteIceServer>[]) : api.turnCredentials(token, id);
 
-    // Relay-preferred experiment: relay is the first candidate → skip the
-    // WebRTC negotiation entirely and connect directly over the relay.
-    // The serial fallback path (wantDirect/wantTurn) is the control group.
-    if (!wantDirect && !wantTurn || preferred.first == RemoteTransportMode.relay) {
-      return _TransportSelection(await _connectRelay(token, hostId, isCancelled: isCancelled), reason);
+    // No WebRTC stage is wanted (cellular recovery skips direct+TURN) or the
+    // relay-preferred hint puts relay first → connect directly over the Relay.
+    // Pass [relay] as the preferred list so the Host's connect.request carries
+    // only the relay candidate and no direct/turn signaling is expected.
+    if ((!wantDirect && !wantTurn) || preferred.first == RemoteTransportMode.relay) {
+      return _TransportSelection(
+        await _connectRelay(token, hostId, isCancelled: isCancelled, preferred: const [RemoteTransportMode.relay]),
+        reason,
+      );
     }
     var control = await _connectRelay(token, hostId, direct: true, preferred: preferred, isCancelled: isCancelled);
     if (control.directTransports.isEmpty) {
@@ -1729,13 +1764,13 @@ class RemoteAccount {
           iceServers: fetchIce,
           timeout: directProbeTimeout,
           iceServersTimeout: iceFetchTimeout,
-          honorServerTimeout: !offLanFastFail,
+          honorServerTimeout: !wifiRecovery,
         );
         return _TransportSelection(rtc, reason);
       } on WebRtcUnavailable catch (error) {
         directFailed = true;
         reason = error.timedOut ? RemoteNetworkFallbackReason.directTimeout : RemoteNetworkFallbackReason.directFailed;
-        _directCooldown[hostId] = DateTime.now().add(const Duration(seconds: 45));
+        _directCooldown[hostId] = DateTime.now().add(const Duration(minutes: 30));
         _notifyFallback(reason);
       }
       if (wantTurn) {
@@ -1759,7 +1794,7 @@ class RemoteAccount {
         } else {
           reason = error.timedOut ? RemoteNetworkFallbackReason.turnTimeout : RemoteNetworkFallbackReason.turnFailed;
         }
-        _turnCooldown[hostId] = DateTime.now().add(const Duration(seconds: 45));
+        _turnCooldown[hostId] = DateTime.now().add(const Duration(minutes: 30));
         // Missing credentials should not duplicate the direct-stage reason.
         if (!error.turnUnavailable || !directFailed) {
           _notifyFallback(reason);

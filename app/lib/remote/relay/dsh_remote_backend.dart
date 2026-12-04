@@ -178,6 +178,13 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
   });
 
   @override
+  Future<RelayHost> describeHost(String hostId) => _map(() async {
+    final host = await account.describeHost(hostId);
+    _hosts[hostId] = host; // connectHost reads _hosts[host.id] for the pin.
+    return _host(host);
+  });
+
+  @override
   void approveHost(RelayHost host) {
     final fp = host.fingerprint;
     if (fp != null) _approved[host.id] = fp;
@@ -217,12 +224,21 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
       carrier.reconnect();
       return false;
     }
-    // Foreground recovery uses a short probe budget (2 s) instead of the
+    // Foreground recovery uses a short probe budget (700 ms) instead of the
     // 10 s periodic default: a channel that has not answered by then is
     // treated as dead and the rebuild path runs. The budget resolves false
     // and closes the session, so a genuinely healthy but slow channel is a
     // false negative — that trade-off is the point of the experiment.
-    return carrier.probe(timeout: const Duration(seconds: 2));
+    final healthy = await carrier.probe(timeout: const Duration(milliseconds: 700));
+    // probe() returning false is the "caller claims the rebuild" contract: the
+    // channel has not answered in budget and its session is closed. Force a
+    // fresh mux epoch now instead of letting the loss handler sit in its
+    // 250–500 ms backoff (Task 3, 0 ms immediate redial). Safe even if a new
+    // healthy session was already started meanwhile — reconnect() reuses an
+    // open session and only abandons the dead link. The opener resets the HTTP
+    // pool before any new token call.
+    if (!healthy) carrier.reconnect();
+    return healthy;
   }
 
   @override

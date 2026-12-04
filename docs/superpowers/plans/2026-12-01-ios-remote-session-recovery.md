@@ -74,17 +74,25 @@ spec `docs/fork/...md:97`：手机按账号、Host、会话持久化近期可渲
 **未决**
 1. ~~本地会话快照缓存（冷启动首屏 0 ms）~~ ✅ 完成 + 用户重测通过（commits `7d1ef00` + `c9a92ea` + `d1b1122` + `cc0637f`）。
 2. ~~会话列表持久化（侧边栏断线时仍显示之前的对话）~~ ✅ 完成（commit `289c918`）。
-3. **冷启动侧边栏列表不显示缓存**（断线时显示，冷启动时不显示）——与正文冷启动竞态同类，`SessionsController.build()` 缺 `ref.listen(relayAccountProvider.select(signedIn))` 重读监听；账号 ready 前读到 null 就放弃了。修法同 `cc0637f`。用户裁定当前先不改。
-4. **侧边栏底部连接状态 stale**（断开时还显示已连接）——`RelayHostLink._status` 未随 relay 客户端的重连翻转；需真机加打点确认 `onState` 是否触发，再修 dsh_remote 客户端的后台状态机。
+3. ~~冷启动侧边栏列表不显示缓存~~ **✅ 完成（2026-12-03，5 项收口 Task 4 第 1 项）**：`SessionsController.build()` 加了与正文 `cc0637f` 同样的 `ref.listen(relayAccountProvider.select(signedIn))`，账号 ready 瞬间若 `conn == null`（仍在缓存列表）则重读一次 `session_list_cache`。新增冷启动竞态测试 `app/test/state/session_list_cold_start_test.dart`（关监听则列表始终不预热，RED 已验证）。
+4. ~~侧边栏底部连接状态 stale~~ **✅ 完成（2026-12-03，5 项收口 Task 3）**：回前台 `kick()` 探活预算从 2s 收紧到 700ms，探活判死即调 `carrier.reconnect()` 触发 mux 0ms 立即重拨——探活结束进入重拨的瞬间 `_onRelayState(reconnecting)` 广播，底部立即翻转为「重连中」，恢复后翻回「已连接」。不再等 `DshMux._scheduleRetry` 的 250–500ms 退避。
 5. ~~杀进程崩溃（flutter_webrtc teardown）~~ ✅ 已验证并入库（commit `40c53fa`）：本地补丁 `packages/flutter_webrtc/`（`.allValues` 字典迭代修复），`app/pubspec.yaml` 切到 `path:`，`flutter pub get` 重新生成插件指向，Clean Build 后用户模拟器杀后台确认不再崩溃。
 6. ~~真机三端（CC / Codex / DSH）基线 → 定标 → 选路~~ **✅ 用户裁定关闭**（2026-12-03）：「现在的速度已经可以接受了」。不做系统测量与定标；relay 12302ms 回落（蜂窝，直连探测超时）已记录，留作日后需要时的参考数据。T0–T7 打点本体保留（只读功能），输出口未接（见未验证④）。
+
+**5 项收口（2026-12-03，`docs/fork/2026-12-03-ios-subsecond-resume-reconnect.md`，按 Task 1→5 顺序实现，未提交）**
+- **Task 1（describeHost 单机恢复拨号）✅**：`RemoteAccount.describeHost(hostId)` 调单机 `api.device` + 本地 pin 计算 trust；`DshRemoteRelayBackend.describeHost` 写 `_hosts`；`connection_state.dart` 的 `resolveHost` 优先调它、回退才 `listHosts`。零全表查询已验证（`describe_host_test.dart` 2/2、`relay_zero_query_recovery_test.dart` 2/2）。
+- **Task 2（已配对快切统一 + 30 分钟冷却 + 内网跳云端凭据）✅**：移除 `remote_account.dart` 蜂窝 reorder；`isRecovery = alreadyPaired`；蜂窝恢复 `wantDirect=false, wantTurn=false` 直走纯 Relay；Wi-Fi/unknown 恢复压 2s 直连探针、跳 TURN、`iceFetchTimeout=0ms` 传空 ICE 凭据回调跳过云端 `turnCredentials`；首次未配对完整保留 8–15s 阶梯。冷却 45s→30min。
+- **Task 3（700ms 唤醒探活 + 0ms 立即重拨 + 取消卡死拨号与僵尸连接池）✅**：`dsh_remote_backend.dart` 探活预算 700ms，判死即 `carrier.reconnect()`（mux 0ms 重拨，不退避）；`RemoteServerApi.resetConnections()` 在每次 `_openHostSessionOnce` 前重置 HTTP keep-alive 连接池（注入的 test client 不动）；`mux._dialEpoch` 代次标记让 `reconnect()` 立即打断卡住 >1s 的在途 `openLink`，迟到旧连接自动关闭（`mux_reconnect_stuck_test.dart` 已验证）；carrier `_openingEpoch` 同理打断卡住的 opener。
+- **Task 4（侧边栏两处遗留）✅**：未决 #3 冷启动列表重读监听（见上，RED→GREEN 已验证）；未决 #4 底部状态 stale（由 Task 3 立即重拨解决，见上）。
+- **Task 5（接入 Host `liveActivity/track` 统一入口 + 粘性换卡）✅**：`harnessRemoteAllowlist` 放行 `'liveActivity/track'`；`trackLiveActivity()` 优先调新端点、旧 Host `METHOD_NOT_ALLOWED/NOT_FOUND/gateway-method-not-found/gateway-not-found` 时回落 `managedAgent/trackLiveActivity`；`LiveSnapshot.source` 字段；无活跃轮次同时识别 `TURN_NOT_ACTIVE` 与 `MANAGED_TURN_NOT_ACTIVE`；移除 `managedSessionProvider` 硬拦截让原生 DSH/Claude/Codex 统一走 Host 跟踪；粘性主卡切换（`peek` 不拆 A、仅 B 有活跃非终态轮次且仍停在 B 才停 A 建 B，复用 peek 快照不重查）——`live_activity_track_test.dart` 5/5 通过。
+- **门禁验证**：`packages/dsh_remote` 全量 507 通过，仅 1 个 `webrtc_transport_test.dart` "Relay attach gets a fresh Noise session" 为**既有 flake**（已确认在 committed HEAD 4/4 失败，与本次改动无关）。`packages/dsh_client` 364 全通过。`flutter analyze` 新增/改动文件零警告（live-activity 的 8 条 `prefer_initializing_formals` 与 `_fetchWithClient!` 为既有）。app 侧：`session_list_cold_start_test`（新）、`host_live_activity_test`（2/2，驱动 tracker 未受影响）、`live_activity_track_test`（新，5/5）、`relay_zero_query_recovery_test`（2/2）、`session_list_cache_test` + `sessions-state` 全套 49 通过；`notify_golden_test.dart` 17 失败均为既有字体/渲染环境（committed HEAD 同样失败）。
 
 **既有失败基线（2026-12-02，`flutter test test/remote/` 全量）**：370 通过 / 39 失败 / 9 跳过。失败分三类，**均与本次恢复改动无关**，对比 `c3bd899^`（无 T0 fix）与 `c3bd899` 同批失败：
 - 24 个 golden 像素差异（`remote_golden_test.dart`）——字体/渲染环境。
 - 8 个 `relay_backend` / `relay_credit` / `relay_login_*` / `relay_logout_*`——version-mismatch、HTTP mock，改前改后都在。
 - 4 个 `remote_traffic` + `pairing` + 1 `network_resume_path`（并行交错误报，单跑通过）。
 
-**下一步**（按序）：~~杀进程冷启动重测~~（✅ 通过）→ ~~flutter_webrtc 补丁入库~~（✅ `40c53fa`）→ ~~三端真机基线~~（✅ 用户裁定速度可接受，关闭）→ 剩余两个可选项：冷启动侧边栏列表缺口（未决 3，修法同 `cc0637f`）与侧边栏底部状态 stale（未决 4，需先加打点）。两者用户均裁定暂缓，无强制下一步。
+**下一步**（按序）：~~杀进程冷启动重测~~（✅ 通过）→ ~~flutter_webrtc 补丁入库~~（✅ `40c53fa`）→ ~~三端真机基线~~（✅ 用户裁定速度可接受，关闭）→ ~~冷启动侧边栏列表缺口（未决 3）~~（✅ Task 4）→ ~~侧边栏底部状态 stale（未决 4）~~（✅ Task 3 立即重拨）→ **剩余可选**：① 原生 DSH 灵动岛（二期 Host 跟踪）真机验收——Task 5 代码已落地（统一 `liveActivity/track` + 移除 `managedAgent` 拦截 + 粘性换卡），需用户真机验证「原生 DSH 会话在锁屏出 APNs 卡、切走不丢卡」；② 真机锁屏数分钟回前台的端到端秒连验收（Task 1–3 的 describeHost 单机恢复、700ms 探活、0ms 重拨、30min 冷却、内网跳云端凭据均需真机测）；③ T0–T7 计时输出口（未验证④，诊断页加 recovery 段，可选）；④ 本批改动按用户指示**不提交代码**（用户 2026-12-03：「先将所有代码实现了，测试只测试有改动的」），待用户验收后再落盘提交。
 
 ## Global Constraints
 

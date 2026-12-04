@@ -47,6 +47,10 @@ const Set<String> harnessRemoteAllowlist = {
   'managedAgent/agents',
   'managedAgent/create',
   'managedAgent/trackLiveActivity',
+  // Unified Host live-activity endpoint (plugin 0.6.x): covers native DSH,
+  // Claude Code and Codex alike; 'managedAgent/trackLiveActivity' is kept for
+  // older Hosts that lack it.
+  'liveActivity/track',
   'messageFeedback/delete',
   'messageFeedback/list',
   'messageFeedback/put',
@@ -240,6 +244,7 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
 
   RemoteHostSession? _session;
   Future<RemoteHostSession>? _opening;
+  int _openingEpoch = 0;
   Timer? _health;
   bool _closed = false;
   RemoteFailure? _lastFailure;
@@ -361,10 +366,22 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
     if (_closed) return Future.error(const DshClosedException('remote carrier closed'));
     final current = _session;
     if (current != null && !current.isClosed) return Future.value(current);
-    return _opening ??= _openSession().whenComplete(() => _opening = null);
+    if (_opening != null) return _opening!;
+    final epoch = _openingEpoch = ++_openingEpoch;
+    Future<RemoteHostSession>? opening;
+    opening = _openSession(epoch).whenComplete(() {
+      if (identical(_opening, opening)) _opening = null;
+    });
+    _opening = opening;
+    return opening;
   }
 
-  Future<RemoteHostSession> _openSession() async {
+  /// [epoch] is the generation that started this opener. A [reconnect] that
+  /// fires while the opener's HTTP calls are still in flight (a token/device
+  /// call that went into a half-dead keep-alive pool during suspension) bumps
+  /// the epoch, so when the stale opener finally returns it abandons its result
+  /// instead of blocking the fresh dial behind it.
+  Future<RemoteHostSession> _openSession(int epoch) async {
     // A terminal failure (identity mismatch, replaced by another client,
     // signed out, ...) sticks until [reconnect]: never fight over the
     // connection or retry into a refused identity.
@@ -376,6 +393,13 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
     } on RemoteConnectException catch (error) {
       _recordFailure(error.failure);
       throw _toDshException(error.failure);
+    }
+    // A reconnect superseded this opener while its HTTP calls were in flight.
+    // The caller (_ensureSession) has already moved on to a fresh opener; this
+    // late session must not be installed as the carrier's session. Drop it.
+    if (epoch != _openingEpoch) {
+      unawaited(session.close());
+      throw const DshTransportException('remote opener superseded by reconnect');
     }
     if (_closed) {
       unawaited(session.close());
@@ -469,6 +493,20 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
   /// to take the connection back).
   void reconnect() {
     _lastFailure = null;
+    // An opener whose HTTP calls are still in flight (a token/device call that
+    // went into a half-dead keep-alive pool during suspension) is superseded:
+    // bump its epoch so its late result is abandoned, and drop the shared
+    // future so the fresh dial starts its own opener instead of waiting on the
+    // stuck one. The stale opener's identity-guarded whenComplete cannot clear
+    // _opening (it is no longer identical).
+    _openingEpoch++;
+    final stale = _opening;
+    _opening = null;
+    // The superseded opener's late throw would otherwise reject a future no one
+    // is awaiting (the old _connectOnce that held it is already superseded and
+    // never awaits openLink again). Swallow the error; the returned future is a
+    // never-completing sentinel that no one awaits, so it is discarded.
+    stale?.catchError((Object _) => Completer<RemoteHostSession>().future);
     final mux = _mux;
     if (mux != null) {
       mux.reconnect();
