@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../remote/relay/dsh_remote_backend.dart';
 import '../notify/host_live_activity.dart';
+import 'apns_registration_state.dart';
 import 'chat_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
@@ -164,6 +165,8 @@ final currentRunningRelayProvider = Provider<String?>((ref) {
 /// 发第一条消息两个入口）与连接建立（连接晚于页面就绪时补触发）。回前台的校正由
 /// controller 的 appForegroundProvider 监听走 tracker.reconcile，这里不再重复。
 final hostLiveActivityBridgeProvider = Provider<void>((ref) {
+  // 横幅通知的推送地址登记与灵动岛无关，但挂载入口相同，随这里一并激活。
+  ref.listen(iosApnsRegistrationProvider, (_, _) {});
   ref.listen(currentRunningRelayProvider, (previous, next) {
     if (next == null) return;
     unawaited(_maybeStart(ref, next));

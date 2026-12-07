@@ -58,6 +58,7 @@ final class DshGoChannels {
   private let notifyTaps: FlutterEventChannel
   private let notifyActions: FlutterEventChannel
   private let liveTokensChannel: FlutterEventChannel
+  private let apnsTokensChannel: FlutterEventChannel
   private let linksChannel: FlutterMethodChannel
   private let shareChannel: FlutterMethodChannel
   private let filesChannel: FlutterMethodChannel
@@ -68,6 +69,8 @@ final class DshGoChannels {
   private var tapSink: FlutterEventSink?
   private var actionSink: FlutterEventSink?
   private var liveTokenSink: FlutterEventSink?
+  private var apnsTokenSink: FlutterEventSink?
+  private(set) var apnsDeviceToken: String?
   private var stashedLaunchLink: String?
   /// presentationContextProvider 是 weak——临时实例会被立刻释放，授权页弹不出来。
   /// 强持有正在进行的登录会话的上下文，completion 时移除。
@@ -95,6 +98,15 @@ final class DshGoChannels {
     liveTokenSink?(["runRef": runRef, "activityId": activityId, "token": token])
   }
 
+  /// 系统交付的 APNs 推送地址（App 被挂起或划掉后仍能收到横幅通知）。先缓存，
+  /// 再推给 dsh/notify/apnsTokens；Dart 可能还没开始监听，所以它启动时用
+  /// `apnsToken` 方法读缓存。
+  func setApnsDeviceToken(_ data: Data) {
+    let token = data.map { String(format: "%02x", $0) }.joined()
+    apnsDeviceToken = token
+    apnsTokenSink?(token)
+  }
+
   init(messenger: FlutterBinaryMessenger) {
     binaryMessenger = messenger
     appChannel = FlutterMethodChannel(name: "dsh/app", binaryMessenger: messenger)
@@ -102,6 +114,7 @@ final class DshGoChannels {
     notifyTaps = FlutterEventChannel(name: "dsh/notify/taps", binaryMessenger: messenger)
     notifyActions = FlutterEventChannel(name: "dsh/notify/actions", binaryMessenger: messenger)
     liveTokensChannel = FlutterEventChannel(name: "dsh/notify/liveTokens", binaryMessenger: messenger)
+    apnsTokensChannel = FlutterEventChannel(name: "dsh/notify/apnsTokens", binaryMessenger: messenger)
     linksChannel = FlutterMethodChannel(name: "dsh/links", binaryMessenger: messenger)
     shareChannel = FlutterMethodChannel(name: "dsh/share", binaryMessenger: messenger)
     filesChannel = FlutterMethodChannel(name: "dsh/files", binaryMessenger: messenger)
@@ -168,7 +181,10 @@ final class DshGoChannels {
 
   // ── dsh/notify：任务完成本地通知 + tap 事件流 ────────────────────────
   private func wireNotify() {
-    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in
+      // 每次启动都申请一次：系统可能在任何时候更换推送地址。模拟器会走失败回调，忽略即可。
+      DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+    }
     // Host Live Activity 建卡后系统交付 push token 时，Manager 回调它，我们经
     // dsh/notify/liveTokens 推给 Dart，Dart 向 Server 注册 / 轮换订阅。本地卡不触发。
     if #available(iOS 16.2, *) {
@@ -191,6 +207,7 @@ final class DshGoChannels {
       case "cancelAll":
         UNUserNotificationCenter.current().removeAllDeliveredNotifications(); result(nil)
       case "openSettings": result(false)
+      case "apnsToken": result(self.apnsDeviceToken)
       case "live":
         if #available(iOS 16.2, *) {
           // 本地状态的 occurredAt 必须是真实毫秒时间戳（不是 0）：Widget 文案与
@@ -240,6 +257,9 @@ final class DshGoChannels {
     // Host Live Activity 的 push token（初交与轮换）推给 Dart，向 Server 注册 / 轮换订阅。
     let tokenHandler = DshGoEventSinkHandler() { [weak self] in self?.liveTokenSink = $0 }
     liveTokensChannel.setStreamHandler(tokenHandler)
+    // APNs 推送地址的交付与轮换推给 Dart，由它向 Server 登记。
+    let apnsTokenHandler = DshGoEventSinkHandler() { [weak self] in self?.apnsTokenSink = $0 }
+    apnsTokensChannel.setStreamHandler(apnsTokenHandler)
   }
 
   private func postNotification(_ args: [String: Any]?) {

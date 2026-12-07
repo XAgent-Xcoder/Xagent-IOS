@@ -32,4 +32,20 @@ import UIKit
     dshGoChannels?.emitTap(payload: payload)
     completion()
   }
+
+  // 系统交付 APNs 推送地址（横幅通知用）；转发给插件后交给桥缓存并推给 Dart 登记。
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+    dshGoChannels?.setApnsDeviceToken(deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+  }
 }

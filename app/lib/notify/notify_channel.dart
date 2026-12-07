@@ -251,6 +251,7 @@ class NotifyChannel {
   final EventChannel _taps;
   final EventChannel _actions = const EventChannel('dsh/notify/actions');
   final EventChannel _liveTokens = const EventChannel('dsh/notify/liveTokens');
+  final EventChannel _apnsTokens = const EventChannel('dsh/notify/apnsTokens');
 
   Future<NotifySystemStatus> status() async {
     try {
@@ -381,6 +382,24 @@ class NotifyChannel {
           ? raw.map((k, v) => MapEntry(k as String, v as String))
           : <String, String>{})
       .where((m) => m['runRef'] != null && m['activityId'] != null && m['token'] != null)
+      .handleError((Object _) {}, test: (e) => e is MissingPluginException || e is PlatformException);
+
+  /// 本机的 APNs 推送地址（横幅通知用）。系统还没交付、或平台没有原生实现时为 null。
+  Future<String?> apnsToken() async {
+    try {
+      return await _methods.invokeMethod<String>('apnsToken');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 系统交付或轮换后的 APNs 推送地址。同 [taps] 规则：原生侧不存在时静默忽略。
+  Stream<String> get apnsTokens => _apnsTokens
+      .receiveBroadcastStream()
+      .where((event) => event is String)
+      .cast<String>()
       .handleError((Object _) {}, test: (e) => e is MissingPluginException || e is PlatformException);
 
   /// Shows how [action] went on its notification.

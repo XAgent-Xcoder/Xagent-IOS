@@ -791,6 +791,33 @@ class RemoteServerApi {
     return _request('POST', '/api/v1/ios/liveActivity/end', body: body, bearer: accessToken);
   }
 
+  // ── iOS APNs banner alerts ──
+  // The phone's own APNs device token, used by the Server for visible notifications
+  // while the App is suspended. Independent of the Live Activity bindings above:
+  // one token per device, not one per activity.
+
+  /// `POST /api/v1/ios/apns/register`: idempotent per device; a new token replaces
+  /// the previous one, and [environment] is `development` or `production`.
+  Future<Object?> iosApnsRegister(
+    String accessToken, {
+    required String apnsToken,
+    required String environment,
+  }) => _request(
+    'POST',
+    '/api/v1/ios/apns/register',
+    body: {'apnsToken': apnsToken, 'environment': environment},
+    bearer: accessToken,
+  );
+
+  /// `POST /api/v1/ios/apns/unregister`: without [apnsToken] the device's current
+  /// registration is removed; with it, only if it is still the registered token.
+  Future<Object?> iosApnsUnregister(String accessToken, {String? apnsToken}) => _request(
+    'POST',
+    '/api/v1/ios/apns/unregister',
+    body: {if (apnsToken != null) 'apnsToken': apnsToken},
+    bearer: accessToken,
+  );
+
   /// `GET /api/v1/turn/credentials?connection_id=`: STUN / TURN servers for
   /// one authorized connection (TURN credentials are short-lived). Entries
   /// without usable `urls` are skipped.
