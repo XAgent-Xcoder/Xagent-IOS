@@ -22,7 +22,6 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'connection_state.dart';
 import 'hosts_state.dart';
 
 class SessionListCache {
@@ -100,12 +99,14 @@ class SessionListCache {
       value.isNotEmpty && value.length <= 128 && !value.contains('/') && !value.contains('\\') && value != '.' && value != '..';
 }
 
-/// The live session-list cache: null when there is no account + host pair to
-/// cache under (local hosts, SSH hosts, or a relay that is not signed in).
+/// The live session-list cache: null when not signed in.
+///
+/// 不依赖活连接：缓存的读/写调用方（`_cachedSessionList` / `_persistSessionList`）
+/// 自己拿 host 参数判断 relay 与否。若这里再 watch activeConnection，离线时
+/// （进程活着但连接已死、冷启动还没连上）provider 返回 null，磁盘里明明有的
+/// 持久化列表就读不出来——侧边栏空白。账号在离线时仍存于内存（冷启动时由
+/// _warmSessionList 监听账号落地补数），所以只需账号这道门槛。
 final sessionListCacheProvider = FutureProvider<SessionListCache?>((ref) async {
-  final connection = ref.watch(activeConnectionProvider).value;
-  if (connection == null) return null;
-  if (connection.kind != HostKind.relay) return null;
   final accountId = ref.watch(relayAccountProvider.select((a) => a.value?.user?.id));
   if (accountId == null || accountId.isEmpty) return null;
   final base = await getApplicationSupportDirectory();

@@ -539,24 +539,28 @@ final drawerScopeProvider = Provider<DrawerScope?>((ref) {
   final pending = ref.watch(workspaceFilterPendingProvider);
   final workspaceKnown = prefs.selected == null || registryCurrent && registry.ready && workspace != null;
   if (!validSource || pending || !workspaceKnown || cache.origin(all) != null && !prefs.loaded) {
+    // 内存投影缓存优先（在线时 put 过、带 workspace 版本校验）；离线时 identity/key
+    // 为 null 必空，回退到磁盘持久化缓存——all 就是 sessionsProvider 的 conn==null
+    // 分支从磁盘读出来的，直接渲染它（readOnly），杀掉进程冷启动也能看到会话列表。
     final cached = cache.get<CachedSessions>(key);
-    if (cached == null) return null;
-    // Once a registry is known, deletion or a changed path/membership version
-    // invalidates the old projection. Offline, only the exact last confirmed
-    // selected workspace may be shown; never fall back to all sessions.
-    if (prefs.selected != null &&
-        registryCurrent &&
-        registry.ready &&
-        (workspace == null || readWorkspaceVersion(workspace) != cached.workspaceVersion)) {
-      return null;
+    if (cached != null) {
+      return DrawerScope(
+        sessions: cached.sessions,
+        bots: cached.bots,
+        scoped: cached.scoped,
+        readOnly: true,
+        status: status,
+        workspaceLabel: cached.workspaceLabel,
+      );
     }
+    if (all == null || all.isEmpty) return null;
     return DrawerScope(
-      sessions: cached.sessions,
-      bots: cached.bots,
-      scoped: cached.scoped,
+      sessions: all,
+      bots: const [],
+      scoped: false,
       readOnly: true,
-      status: status,
-      workspaceLabel: cached.workspaceLabel,
+      status: ReadListStatus.offline,
+      workspaceLabel: null,
     );
   }
   // A workspace is selected but its members haven't arrived: wait rather

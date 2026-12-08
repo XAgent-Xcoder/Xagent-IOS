@@ -237,11 +237,10 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     _titleReads?.ref = r;
     if (conn == null) {
       _buildRead = null;
-      // No live list (cold start, a relay drop, or reconnecting): serve the
-      // last list this account+host cached on disk, so the drawer still shows
-      // the previous conversations instead of collapsing to "正在连接". The
-      // cached rows are explicitly stale/read-only (see drawerScopeProvider),
-      // and a successful session/list replaces them.
+      // 磁盘持久化缓存是离线显示源（杀进程后内存的 ReadListCache 空了，
+      // 但磁盘这份在线时由 _persistSessionList 写好、一直在）。读出来作为
+      // state 发布；drawer 的离线分支看到 all 非空就直接渲染它（readOnly），
+      // 不必再走内存 cache.get——那里 identity/key 在离线时为 null，必空。
       final cached = await _cachedSessionList(r, host);
       return r.read(readListCacheProvider).stamp(cached, null, Object());
     }
