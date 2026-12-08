@@ -323,3 +323,31 @@ APNs `liveactivity` 推送链路：token 上报协议（`dsh/notify` 新增 `liv
 - 无有效活动绑定时转普通 APNs 提醒兜底（spec 要求，未逐项核对实现状态）
 - 浏览空闲会话时保留当前运行卡（A 运行时看空闲 B，B 查询失败/迟到均保留 A——spec 要求，未逐项核对实现状态）
 - Widget 文案双语（按系统语言切——未逐项核对实现状态）
+
+**2026-12-07 漏跟踪修复尝试 → 已回退（代码回到 dccd7d0 基线）**
+
+当日按与 Server 方（xagent）对齐的范围做了两处改动并一度验证通过：删 `_maybeStart` 的早退行 `if (notifier.currentSessionId == sessionId) return`（第二轮漏跟踪修复），并给建卡/token 注册补 `[LiveActivity]` 取证日志（Dart 6 条 + Swift 4 条，含把 `.catchError((_) {})` 静默吞错改为可见）。`dart analyze` 干净、tracker 相关 7 个用例通过。但用户真机反馈：**原问题未解决，且出现新症状——「老是找不到对应 harness 启动对话」**（推断是删早退行后 provider 每次重发都无条件走 `start()`，tracker 在 stop/rebuild/reconcile 间抖动、对 Host 反复 track/untrack 所致，未验证）。用户要求回退，三文件已 `git checkout HEAD --` 还原：早退行回到 `host_live_activity_state.dart:202`，所有 `[LiveActivity]` 日志零残留，`.catchError((_) {})` 恢复原样。
+- 现状：漏跟踪缺陷仍在（早退行的存在正是第二轮订阅不建立的原因，方向对、但无条件放行是错的修法）；token 链路断点仍未定位（需要日志，但日志不能和修复合在一个包里一起上）。
+- 教训（本次 over-claim 后收回）：把「删除一行」当作修复、又在没真机验证的前提下宣告方向正确，是这次引入新 bug 的根因。修复与取证必须分开提交——先只加日志、真机拿到逐轮记录确认断点，再设计只针对断点的修法。
+- 横幅链路（设备 token）不受本次回退影响，`dccd7d0` 已接通，Server 确认收到注册。
+- 下一步：与用户确认「找不到 harness 启动对话」的具体触发场景，再决定日志先行还是修法先行。
+
+**2026-12-07 真机取证确认根因 → 针对性修复（含临时探针，待真机最终确认）**
+
+上一段回退的是「盲删一行」的修法；这次是先拿真机取证、确认两个根因，再做只针对根因的修复。两个根因（均有设备/Server 记录支撑，非推断）：
+1. **同一会话第二轮被旧 sessionId 早退拦截**：`_maybeStart` 的 `if (notifier.currentSessionId == sessionId) return` 在首轮成功后，同会话再触发时直接 return，`start()`/track 从不发出，订阅建不起来。真机日志复现出 `skip.same-session`。
+2. **活动 token 没从 Swift 到 Dart**：系统为该轮记录了推送 token（`liveactivitiesd.sql` 可查到），但 Dart 侧没有 `token.dart` / `register.begin`，订阅从未上报。断点集中在 Swift 交付 token → 转发 Dart 这一段。
+
+**修复**（工作区，逐个核过、连贯成套）：
+- `_maybeStart`（`host_live_activity_state.dart:279`）：早退改条件判断——同会话不再裸 return，落到 `start()` 的 reuse 路径（`:89` → `await tracker.reconcile`），按 runRef 换卡；异会话才走 peek 粘性换卡。`reconcile` 现在 `await` 并处理返回后的 stop（不再 `unawaited` 丢结果）。
+- bridge（`:196`）：加 `schedule` 串行化，running 边沿与连接重建不并发打 track，generation 防重复排队。
+- Swift `attachTokenStream`（`SystemActivityRunner.swift:38`）：任务加 `@MainActor`（Flutter 事件 sink 必须在主线程调，后台线程调会被静默丢——**这是 token 丢失最可能的真凶，推断、待真机证实**）；先同步读 `activity.pushToken`（`:46`）再挂 `pushTokenUpdates` 流，补「流未起、token 已交」的窗口；`lastToken != token` 去重。
+- `DshGoChannels.swift`：`trackedTokenRun` 门控丢旧轮 token；`pendingLiveToken` 暂存（token 早于 Dart 订阅到达时不丢，`hostLive`/重新 onListen 时补发）；`ackLiveToken`（注册成功清暂存）。
+- Dart `_listenTokens`（`host_live_activity.dart:289`）：换轮取消重订 → 单一持久监听 + 按 runRef 过滤，消除丢事件窗口；`_registerPendingToken`（`:304`）：fire-and-forget → 串行循环（成功清、失败等 reconcile）。
+- **临时探针**（生命周期：真机确认根因后的下一个 commit 移除，代码内已标注）：`_liveTrace`/`[LA-DBG]`（track/card/token.native/token.dart/register.begin/ok/failed 逐跳）、`XAGENT_LIVE_TRACE` 编译条件（`Debug.xcconfig`）。
+
+**验证**：`xcrun swiftc -frontend -parse SystemActivityRunner.swift -D XAGENT_LIVE_TRACE` 通过；`dart analyze` 四个 Dart 文件无 error；`flutter test host_live_activity_test.dart live_activity_track_test.dart` 7/7 过。
+
+**未验证项（诚实标注）**：`@MainActor` 是 token 丢失的真凶——**推断**，需真机跑一轮确认 `token.native → token.dart → register.ok` 全链。七轮现场（12-06）能否逐轮归因，仍需设备日志。截图的「运行中」已被纠正为后续创建的本地宠物卡（runRef=`host|sid|sinceMs`），不是 Host 卡卡住，属另一条链路。
+
+**下一步**：真机同一对话连跑两轮、第二轮出运行态后锁屏，按 `[LA-DBG]` 逐跳对照候选会话/track/卡片/token.native/token.dart/register。全链通则移除探针、正式提交；仍有断点则按缺失的那一跳继续定位。

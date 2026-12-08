@@ -94,8 +94,18 @@ final class DshGoChannels {
 
   /// 系统交付 Host Live Activity 的 push token（或轮换后的新 token）：
   /// (runRef, activityId, token) 推给 dsh/notify/liveTokens，Dart 向 Server 注册 / 轮换订阅。
+  private var trackedTokenRun: String?
+  private var pendingLiveToken: [String: String]?
+
   func emitLiveToken(runRef: String, activityId: String, token: String) {
-    liveTokenSink?(["runRef": runRef, "activityId": activityId, "token": token])
+    guard trackedTokenRun == runRef else { return }
+    #if XAGENT_LIVE_TRACE
+    // Remove with the device-confirmed Live Activity fix.
+    print("[LA-DBG] token.native run=\(runRef) activity=\(activityId) sink=\(liveTokenSink != nil)")
+    #endif
+    let event = ["runRef": runRef, "activityId": activityId, "token": token]
+    pendingLiveToken = event
+    liveTokenSink?(event)
   }
 
   /// 系统交付的 APNs 推送地址（App 被挂起或划掉后仍能收到横幅通知）。先缓存，
@@ -233,15 +243,25 @@ final class DshGoChannels {
              let runRef = a?["runRef"] as? String, let state = a?["state"] as? String,
              let revision = a?["revision"] as? Int, let occurredAt = a?["occurredAt"] as? Int,
              let sinceMs = a?["sinceMs"] as? Int {
+            if self.trackedTokenRun != runRef { self.pendingLiveToken = nil }
+            self.trackedTokenRun = runRef
             LiveActivityIOS.shared.applyHostSnapshot(
               host: host, sessionId: sid, runRef: runRef,
               state: state, revision: revision, occurredAt: occurredAt, sinceMs: sinceMs)
+            if let pending = self.pendingLiveToken { self.liveTokenSink?(pending) }
           }
         }
         result(nil)
       // 二期：Host 跟踪结束（终态 done/failed/stopped/ended，或用户切走）。
       // 清 hostTracked，让本地宠物推送恢复；卡由 Server 的 APNs end 推送结束。
+      case "ackLiveToken":
+        if let ack = call.arguments as? [String: String], ack == self.pendingLiveToken {
+          self.pendingLiveToken = nil
+        }
+        result(nil)
       case "hostLiveEnd":
+        self.trackedTokenRun = nil
+        self.pendingLiveToken = nil
         if #available(iOS 16.2, *) { LiveActivityIOS.shared.untrackHost() }
         result(nil)
       case "actionResult": result(nil)
@@ -255,7 +275,10 @@ final class DshGoChannels {
     let actionHandler = DshGoEventSinkHandler() { [weak self] in self?.actionSink = $0 }
     notifyActions.setStreamHandler(actionHandler)
     // Host Live Activity 的 push token（初交与轮换）推给 Dart，向 Server 注册 / 轮换订阅。
-    let tokenHandler = DshGoEventSinkHandler() { [weak self] in self?.liveTokenSink = $0 }
+    let tokenHandler = DshGoEventSinkHandler() { [weak self] sink in
+      self?.liveTokenSink = sink
+      if let pending = self?.pendingLiveToken { sink?(pending) }
+    }
     liveTokensChannel.setStreamHandler(tokenHandler)
     // APNs 推送地址的交付与轮换推给 Dart，由它向 Server 登记。
     let apnsTokenHandler = DshGoEventSinkHandler() { [weak self] in self?.apnsTokenSink = $0 }

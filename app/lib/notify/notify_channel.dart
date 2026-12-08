@@ -332,6 +332,9 @@ class NotifyChannel {
   /// 卡由 Server 的 APNs end 推送结束，不本地 end。
   Future<void> hostLiveEnd() => _call('hostLiveEnd');
 
+  Future<void> ackLiveToken(String runRef, String activityId, String token) =>
+      _call('ackLiveToken', {'runRef': runRef, 'activityId': activityId, 'token': token});
+
   Future<LiveSystemStatus> liveStatus() async {
     try {
       final raw = await _methods.invokeMethod<Object?>('liveStatus');

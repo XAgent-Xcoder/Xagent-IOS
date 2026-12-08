@@ -142,6 +142,7 @@ class LiveActivityTracker {
   String? _activeActivityId;
   /// 最近一次收到的 token 三元组，注册失败时暂存，reconcile/start 时补登。
   (String, String, String)? _pendingToken;
+  bool _registering = false;
   StreamSubscription? _tokens;
   bool _stopped = false;
 
@@ -171,7 +172,7 @@ class LiveActivityTracker {
   /// 绑定到首次连接的 [_fetchSnapshot]。没有 client 时沿用原连接，行为不变。
   Future<LiveSnapshot?> _resolve(String sessionId, {required bool reResolve, DshClient? client, bool peek = false}) async {
     Future<LiveSnapshot> doFetch() async => client != null && _fetchWithClient != null
-        ? _fetchWithClient!(client, sessionId)
+        ? _fetchWithClient(client, sessionId)
         : _fetchSnapshot(sessionId);
     try {
       return await doFetch();
@@ -233,8 +234,7 @@ class LiveActivityTracker {
   /// 轮次已结束（Host 已清 capture）→ 解除跟踪（卡由 Server 延迟 end 结束）。
   /// 已停止（切走）或尚未建卡时不重取。
   ///
-  /// 换轮时只取消旧 token 订阅再重新订阅：每个 tracker 只应有一条 token 监听，
-  /// 旧订阅保留会让迟到的旧轮 token 仍被旧闭包捕获并注册到当前轮。
+  /// 同一 tracker 跨轮复用 token 监听，按当前 runRef 过滤。
   ///
   /// [client] 非 null 时用 [_fetchWithClient] 取快照（重连后换了 client 实例）；
   /// 否则用绑定到首次连接的 [_fetchSnapshot]。回前台校正不传 client——连接没变，
@@ -252,7 +252,7 @@ class LiveActivityTracker {
       _activeActivityId = null;
       _pendingToken = null;
       _hostLive(host: host, sessionId: sessionId, snapshot: snapshot);
-      if (!snapshot.isTerminal) _listenTokens(); // 换到非终态才重新订阅 token。
+      // The existing listener checks _activeRunRef on each event.
     } else {
       _hostLive(host: host, sessionId: sessionId, snapshot: snapshot);
     }
@@ -287,11 +287,7 @@ class LiveActivityTracker {
   void _listenTokens() {
     final stream = _tokenStream;
     if (stream == null) return;
-    // 换轮重订阅：先取消旧订阅，否则每次 reconcile 换轮都会再叠加一条监听，
-    // 旧闭包仍读当前 _activeRunRef 会重复触发注册（虽然 _pendingToken 守卫保证
-    // 同一 token 只登记一次，但多余的订阅是泄漏）。
-    unawaited(_tokens?.cancel());
-    _tokens = null;
+    if (_tokens != null) return;
     _tokens = stream.listen((event) {
       final (runRef, activityId, token) = event;
       // 只注册当前跟踪的轮次；其它轮次（多设备或换轮残留）的 token 不挂到本订阅。
@@ -304,18 +300,24 @@ class LiveActivityTracker {
 
   /// 补登暂存的 token。注册失败时 _pendingToken 保留，下次 start/reconcile 再试。
   /// 注册成功后清除。换轮（runRef 变化）时由 _pendingToken = null 清掉。
-  void _registerPendingToken() {
-    final pending = _pendingToken;
-    if (pending == null) return;
-    final (runRef, activityId, token) = pending;
-    if (runRef != _activeRunRef) return; // 轮次已变，不再补登旧轮 token。
-    unawaited(
-      _registerToken(runRef, activityId, token).then((_) {
-        // 注册成功：仅当暂存的就是这一条时才清除（期间可能已有更新的 token 覆盖）。
-        if (identical(_pendingToken, pending)) _pendingToken = null;
-      }).catchError((_) {
-        // 注册失败：保留 _pendingToken，下次 start/reconcile 补登。
-      }),
-    );
+  Future<void> _registerPendingToken() async {
+    if (_registering) return;
+    _registering = true;
+    try {
+      while (_pendingToken != null) {
+        final pending = _pendingToken!;
+        final (runRef, activityId, token) = pending;
+        if (runRef != _activeRunRef) break;
+        try {
+          await _registerToken(runRef, activityId, token);
+          if (_pendingToken == pending) _pendingToken = null;
+        } catch (_) {
+          // Retry on reconcile, or immediately deliver a newer rotation.
+          if (_pendingToken == pending) break;
+        }
+      }
+    } finally {
+      _registering = false;
+    }
   }
 }

@@ -9,7 +9,7 @@ import WidgetKit
 
 @available(iOS 16.2, *)
 final class SystemActivityRunner: ActivityRunner {
-  private weak var activity: Activity<LiveActivityAttributes>?
+  private var activity: Activity<LiveActivityAttributes>?
   /// 每张卡的 token 流独立 Task；换卡时取消旧的，旧卡迟到的 token 不会落到新卡的
   /// runRef 上（闭包捕获的是各自建卡时的 activityId）。
   private var _tokenTask: Task<Void, Never>?
@@ -34,22 +34,32 @@ final class SystemActivityRunner: ActivityRunner {
     // activity.id 在 SDK 26.5 是 String（UUID 字符串），不是 UUID，直接取。
     let activityId = activity.id
     _tokenTask?.cancel()
-    _tokenTask = Task { [weak activity] in
-      guard let activity else { return }
-      for await token in activity.pushTokenUpdates {
-        // token 是 32 字节原始 Data；Server 的 APNs /3/device/{pushToken} 路径要
-        // 十六进制字符串，转小写 hex（APNs device token 的惯例编码）。
-        let hex = token.map { String(format: "%02x", $0) }.joined()
-        callback?(activityId, hex)
+    guard let callback else { return }
+    _tokenTask = Task { @MainActor in
+      var lastToken: Data?
+      func deliver(_ token: Data) {
+        guard !Task.isCancelled, lastToken != token else { return }
+        lastToken = token
+        callback(activityId, token.map { String(format: "%02x", $0) }.joined())
       }
+      let updates = activity.pushTokenUpdates
+      if let token = activity.pushToken { deliver(token) }
+      for await token in updates { deliver(token) }
     }
   }
 
   func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool {
+    #if XAGENT_LIVE_TRACE
+    // Remove with the device-confirmed Live Activity fix. Local identifiers include host details.
+    let diagnosticRun = UUID(uuidString: runRef) == nil ? "local" : runRef
+    #endif
     // App 没被杀、进程里持有这张卡（runRef 相同且活跃）：不新建，更新原卡，重接 token 流。
     // 冷启动后 self.activity 是 nil（进程死了，weak 引用失效），但卡还在锁屏上
     // （系统托管），走下面的异步接管路径。
     if let existing = activity, existing.attributes.runRef == runRef, existing.activityState == .active {
+      #if XAGENT_LIVE_TRACE
+      print("[LA-DBG] card.reuse run=\(diagnosticRun) activity=\(existing.id)")
+      #endif
       update(content: content)
       return true
     }
@@ -58,31 +68,33 @@ final class SystemActivityRunner: ActivityRunner {
     // task 即便没取消干净，迟到的 token 也只会走本卡捕获的回调（旧 runRef），不落到新卡上。
     _tokenTask?.cancel()
     let tokenCallback = onToken
-    Task { [weak self] in
-      guard let self else { return }
-      // 冷启动恢复：先枚举系统仍在的 Activity，找到同 runRef 的就接管——不新建，
-      // 避免两张同 runRef 的卡互踩。接管后重接 token 流，pushTokenUpdates 重发当前
-      // token，Dart 据此向 Server 幂等补登记，APNs 继续推这张卡。
-      if let existing = Self.adoptActiveActivity(runRef: runRef) {
-        self.activity = existing
-        await existing.update(using: content)
-        self.attachTokenStream(activity: existing, callback: tokenCallback)
-        return
-      }
-      // 没有现成的 → 同步新建（Activity.request 是 try 而非 try await）。
-      do {
-        let attrs = LiveActivityAttributes(runRef: runRef, host: host, sessionId: sessionId, sinceMs: sinceMs)
-        let activity = try Activity<LiveActivityAttributes>.request(
-          attributes: attrs, contentState: content, pushType: .token)
-        self.activity = activity
-        self.attachTokenStream(activity: activity, callback: tokenCallback)
-      } catch {
-        debugPrint("LiveActivity request failed: \(error)")
-      }
+    if let existing = Self.adoptActiveActivity(runRef: runRef) {
+      #if XAGENT_LIVE_TRACE
+      print("[LA-DBG] card.adopt run=\(diagnosticRun) activity=\(existing.id)")
+      #endif
+      self.activity = existing
+      update(content: content)
+      self.attachTokenStream(activity: existing, callback: tokenCallback)
+      return true
     }
-    // 返回「建成」：接管或新建都会让这张 runRef 有卡显示。Manager 据此记 currentRunRef，
-    // 后续同轮快照走 update 不再新建。冷启动接管是唯一异步路径，不影响状态机。
-    return true
+    // 没有现成的 → 同步新建（Activity.request 是 try 而非 try await）。
+    do {
+      let attrs = LiveActivityAttributes(runRef: runRef, host: host, sessionId: sessionId, sinceMs: sinceMs)
+      let activity = try Activity<LiveActivityAttributes>.request(
+        attributes: attrs, contentState: content, pushType: .token)
+      #if XAGENT_LIVE_TRACE
+      print("[LA-DBG] card.created run=\(diagnosticRun) activity=\(activity.id)")
+      #endif
+      self.activity = activity
+      self.attachTokenStream(activity: activity, callback: tokenCallback)
+      return true
+    } catch {
+      #if XAGENT_LIVE_TRACE
+      print("[LA-DBG] card.failed run=\(diagnosticRun) error=\((error as NSError).code)")
+      #endif
+      debugPrint("LiveActivity request failed: \(error)")
+      return false
+    }
   }
 
   func update(content: LiveContentState) {
@@ -91,6 +103,7 @@ final class SystemActivityRunner: ActivityRunner {
   }
 
   func end() {
+    _tokenTask?.cancel()
     guard let activity else { return }
     Task { await activity.end(using: nil, dismissalPolicy: .immediate) }
     self.activity = nil

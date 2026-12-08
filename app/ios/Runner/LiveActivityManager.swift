@@ -68,6 +68,7 @@ class LiveActivityManager {
             let sessionId = p.sessionId, let state = p.state else { pending = nil; return }
       // 换卡：有活动则 end 旧卡
       if currentRunRef != nil { runner.end() }
+      runner.onToken = nil
       guard runner.request(runRef: runRef, host: host, sessionId: sessionId, sinceMs: p.sinceMs, content: state) else {
         return   // 失败：保持 pending，下一次 push 或回前台再试
       }
@@ -113,6 +114,7 @@ class LiveActivityManager {
       revisionCounter = 0
       guard let runRef = plan.runRef, let host = plan.host,
             let sessionId = plan.sessionId, let state = plan.state else { return }
+      runner.onToken = nil
       guard runner.request(runRef: runRef, host: host, sessionId: sessionId, sinceMs: plan.sinceMs, content: state) else {
         pending = plan           // 失败：记住，回前台再试
         return
