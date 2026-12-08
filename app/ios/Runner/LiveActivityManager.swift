@@ -11,6 +11,8 @@ protocol ActivityRunner: AnyObject {
   /// 当前卡的真实状态（ContentState.state）；无卡时 nil。终态判断以系统侧为准，
   /// 不依赖 Dart 侧可能被后台挂起弄过期的标志。
   var currentState: String? { get }
+  /// 当前卡所属会话（attributes.sessionId）；无卡时 nil。见 currentState 的注释。
+  var currentSessionId: String? { get }
   @discardableResult
   func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool
   func update(content: LiveContentState)
@@ -206,14 +208,18 @@ class LiveActivityManager {
     seenRunRefs = []
   }
 
-  /// 当前卡显示的状态（系统侧真实值）；无卡时 nil。
-  func cardState() -> String? { runner.currentState }
-
-  /// 用户在 App 内查看了本轮终态（点灵动岛深链进来、点横幅进来、或已在 App 内看着该会话）：
-  /// 主动 end 卡，展示窗口到此为止，不等 Server 的延迟 end 推送。区别于 untrackHost——后者
-  /// 只清跟踪、保留卡。end 的是当前卡（Host 卡或本地卡），随后清跟踪。
-  func dismissCard() {
-    if currentRunRef != nil { runner.end() }
+  /// 用户在 App 内查看了某会话的终态（点灵动岛深链进来、点横幅进来、看着该会话，或该会话
+  /// 开始新一轮）：若当前卡属于 [sessionId] 且是终态，就地 end 它。判断用的是卡自身的
+  /// 系统侧状态与 attributes.sessionId（卡还在系统里它们就在），不是 Dart 跟踪表——后者在
+  /// 任务终态后 reconcile 报 TURN_NOT_ACTIVE 时被清成 nil，会让「点岛进来」的 dismiss 条件
+  /// 永远不成立、卡一直挂着。终态判断也以此为准（任务后台完成时 Dart 的标志是过期的）。
+  /// 非终态（还在跑）或别的会话的卡不动——看了运行中的任务不能把岛收掉。
+  func dismissCardIfTerminal(_ sessionId: String) {
+    guard currentRunRef != nil else { return }
+    if runner.currentSessionId != sessionId { return }
+    let state = runner.currentState
+    if state != "done" && state != "failed" && state != "stopped" && state != "ended" { return }
+    runner.end()
     currentRunRef = nil
     noPetState = false
     revisionCounter = 0

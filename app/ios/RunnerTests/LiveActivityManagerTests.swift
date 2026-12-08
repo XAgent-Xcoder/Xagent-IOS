@@ -18,14 +18,23 @@ final class FakeRunner: ActivityRunner {
   /// 测试用：触发当前 capturedOnToken，模拟系统异步交付 push token。
   func deliverToken(activityId: String, token: String) { capturedOnToken?(activityId, token) }
 
-  var currentState: String? { updates.last?.state }
+  /// request 不走 update，建卡时的初始 content 要单独存下来，否则 currentState 只有
+  /// update 后的值——dismissCardIfTerminal 靠 currentState 判终态，初始就是终态的卡
+  /// （首帧即 done）读不到状态。
+  private(set) var createdContent: LiveContentState?
+  /// 当前卡所属会话（request 时的 sessionId）；end 后清掉。
+  private(set) var currentSessionId: String?
+
+  var currentState: String? { (updates.last ?? createdContent)?.state }
 
   func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool {
     requests.append((runRef, host, sessionId, sinceMs))
+    createdContent = content
+    currentSessionId = sessionId
     return requestSuccess
   }
   func update(content: LiveContentState) { updates.append(content) }
-  func end() { ends.append(1) }
+  func end() { ends.append(1); createdContent = nil; currentSessionId = nil }
 }
 
 final class LiveActivityManagerTests: XCTestCase {

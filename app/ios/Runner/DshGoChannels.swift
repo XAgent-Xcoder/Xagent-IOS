@@ -259,14 +259,16 @@ final class DshGoChannels {
           self.pendingLiveToken = nil
         }
         result(nil)
-      // 用户在 App 内查看了终态：读当前卡状态，终态才真正 end 卡并清跟踪。
-      // 非终态（还在跑）不动卡——看了运行中的任务不能把岛收掉。
-      case "cardState":
-        var state: String?
-        if #available(iOS 16.2, *) { state = LiveActivityIOS.shared.cardState() }
-        result(state)
-      case "dismissLiveCard":
-        if #available(iOS 16.2, *) { LiveActivityIOS.shared.dismissCard() }
+      // 用户在 App 内查看了某会话（终态卡点岛进来、看着该会话、或该会话开始新一轮）：
+      // Swift 侧读卡自身的系统状态与 attributes.sessionId，属于该会话且是终态才 end。
+      // 非终态（还在跑）或别的会话的卡不动——看了运行中的任务不能把岛收掉。
+      case "dismissLiveCardIfTerminal":
+        if #available(iOS 16.2, *) {
+          let args = call.arguments as? [String: String]
+          if let sid = args?["sessionId"], !sid.isEmpty {
+            LiveActivityIOS.shared.dismissCardIfTerminal(sid)
+          }
+        }
         result(nil)
       case "hostLiveEnd":
         self.trackedTokenRun = nil

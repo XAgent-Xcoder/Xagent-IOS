@@ -332,9 +332,11 @@ class NotifyChannel {
   /// 卡由 Server 的 APNs end 推送结束，不本地 end。
   Future<void> hostLiveEnd() => _call('hostLiveEnd');
 
-  /// 用户查看了终态（点岛/点横幅进来，或已在 App 内看着该会话）：立即结束卡，
-  /// 不等 Server 的延迟 end 推送。展示窗口到此为止。
-  Future<void> dismissLiveCard() => _call('dismissLiveCard');
+  /// 用户查看了 [sessionId] 会话的终态卡（点岛进来、看着该会话、或该会话开始新一轮）：
+  /// Swift 侧读卡自身的系统状态与 attributes.sessionId，属于该会话且是终态才结束它。
+  /// 判断和结束都在 Swift 原子完成，不与「新轮次建卡」竞态。非终态或别的会话的卡不动。
+  Future<void> dismissLiveCardIfTerminal(String sessionId) =>
+      _call('dismissLiveCardIfTerminal', {'sessionId': sessionId});
 
   Future<void> ackLiveToken(String runRef, String activityId, String token) =>
       _call('ackLiveToken', {'runRef': runRef, 'activityId': activityId, 'token': token});
@@ -347,19 +349,6 @@ class NotifyChannel {
       return const LiveSystemStatus.unavailable();
     } on PlatformException {
       return const LiveSystemStatus();
-    }
-  }
-
-  /// 当前灵动岛/锁屏卡正在显示的状态（Swift 侧系统真实值，线上 7 态之一）；无卡时 null。
-  /// 终态判断必须以此为准：任务在后台完成时 Dart 的跟踪标志是过期的，只有 Swift 持有
-  /// 系统侧的真实卡状态。
-  Future<String?> cardState() async {
-    try {
-      return await _methods.invokeMethod<String>('cardState');
-    } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
     }
   }
 

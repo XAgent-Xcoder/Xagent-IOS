@@ -230,6 +230,11 @@ final hostLiveActivityBridgeProvider = Provider<void>((ref) {
     if (next == null) {
       pending = null;
     } else {
+      // 同一会话开新一轮：先撤掉该会话残留的终态卡（上一轮的"已完成"），再建新卡。
+      // 不撤的话，旧终态卡会压着新卡直到新卡建成或回前台校正——后台建卡被推迟时，
+      // 用户就盯着上一轮的"已完成"。dismiss 是幂等的（Swift 侧只撤属于该会话且为终态
+      // 的卡），没有旧终态卡时是 no-op。
+      unawaited(ref.read(notifyChannelProvider).dismissLiveCardIfTerminal(next));
       unawaited(schedule(next));
     }
   }, fireImmediately: true);
@@ -243,30 +248,16 @@ final hostLiveActivityBridgeProvider = Provider<void>((ref) {
           ref.read(hostLiveActivityProvider.notifier).currentSessionId));
     }
   });
-  // 用户查看了本轮终态：点灵动岛深链进来、点横幅进来、或已在 App 内看着该会话。
-  // 此时不等 Server 的延迟 end 推送，本地立即结束卡，展示窗口到此为止。终态判断以
-  // Swift 读出的系统侧真实卡状态为准（任务在后台完成时 Dart 的跟踪标志是过期的）。
-  // 只看"正被跟踪的会话"——别的会话的卡不受影响；非终态（还在跑）不动卡。
+  // 用户查看了某会话的终态卡：点灵动岛深链进来、点横幅进来、看着该会话，或该会话开始
+  // 新一轮。不等 Server 的延迟 end 推送，本地立即结束它。判断与结束都在 Swift 原子完成
+  // （读系统侧卡状态 + attributes.sessionId），不与「新轮次建卡」竞态，也不再依赖 Dart
+  // 跟踪表——后者在任务终态后 reconcile 报 TURN_NOT_ACTIVE 时被清成 nil，会让「点岛进来」
+  // 的 dismiss 条件永远不成立、卡一直挂着。非终态（还在跑）或别的会话的卡 Swift 侧不动。
   ref.listen(viewedChatProvider, (_, viewed) {
     if (viewed == null) return;
-    final trackedSid = ref.read(hostLiveActivityProvider.notifier).currentSessionId;
-    if (trackedSid == null || viewed.sessionId != trackedSid) return;
-    unawaited(_dismissTerminalCard(ref, viewed.sessionId));
+    unawaited(ref.read(notifyChannelProvider).dismissLiveCardIfTerminal(viewed.sessionId));
   });
 });
-
-/// 读 Swift 侧当前卡的真实状态；是终态就 end 卡。非终态或无卡不动。
-Future<void> _dismissTerminalCard(Ref ref, String sessionId) async {
-  final channel = ref.read(notifyChannelProvider);
-  final state = await channel.cardState();
-  if (!ref.mounted) return;
-  // 读状态期间可能已切走或换轮：再核一次仍在看同一会话、仍被同一会话跟踪。
-  final viewed = ref.read(viewedChatProvider);
-  if (viewed?.sessionId != sessionId) return;
-  if (ref.read(hostLiveActivityProvider.notifier).currentSessionId != sessionId) return;
-  if (state != 'done' && state != 'failed' && state != 'stopped' && state != 'ended') return;
-  await channel.dismissLiveCard();
-}
 
 /// 条件满足时启动跟踪器：前台 + relay 会话 + 连接可用 + live 开关开。
 ///

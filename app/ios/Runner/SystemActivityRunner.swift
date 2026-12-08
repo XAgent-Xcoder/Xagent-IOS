@@ -20,6 +20,11 @@ final class SystemActivityRunner: ActivityRunner {
 
   /// 当前卡的真实状态（系统侧）；无卡或卡已被划走时 nil。
   var currentState: String? { activity?.contentState.state }
+  /// 当前卡所属的会话（系统侧 attributes.sessionId）；无卡时 nil。
+  /// 卡的 attributes 是建卡时冻结的，卡还在系统里这个值就在——不依赖 Dart 跟踪表，
+  /// 后者在任务终态后 reconcile 报 TURN_NOT_ACTIVE 时被清成 nil，导致「点岛进来看着
+  /// 已完成会话」的 dismiss 条件（当前跟踪会话 == 正在看的会话）永远不成立。
+  var currentSessionId: String? { activity?.attributes.sessionId }
 
   /// 接管现存的同 runRef 活跃卡：遍历系统仍在的 Activity 集合（同步属性，不是流），
   /// 找到 runRef 匹配的就返回。活动只有一张时集合只含它；找不到返回 nil，调用方走新建。
