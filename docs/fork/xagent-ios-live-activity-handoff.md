@@ -180,3 +180,13 @@ Apple 协议参考：[Starting and updating Live Activities with ActivityKit pus
 **验证**　dart analyze 两文件 No issues；LiveActivityManager.swift + LiveActivityModel.swift 联合 swiftc -parse 通过。dismissCard 的行为回归只进 Xcode RunnerTests（新增协议要求补 FakeRunner.currentState，保证测试编译），未经测试。真机验证：跑一个任务到完成 → 不点任何东西等 Server 延迟 end（基线行为）→ 再跑一个任务到完成、点灵动岛进来 → 卡应立即消失。
 
 **横幅留存问题（微信语义，已修，12-07）**　退后台收到的 Server APNs 终态横幅看完不消失。先前我判断"主因可能在 Server 没设 threadIdentifier"，被用户纠正——微信打开 App 后通知栏清空就是纯 App 侧行为，iOS 给 App 全权清自己已交付的通知。根因是 App 侧清理走 `_seen→cancelGroup`，按 threadIdentifier 匹配，只清得掉本地横幅；Server 远程横幅没我们的 group，匹配不到。修法：`notify_state.dart` 的 `appForegroundProvider` 监听里，回前台时 `cancelAll()`（Swift 的 removeAllDeliveredNotifications，按 App 清，不依赖 threadIdentifier）。点通知/点灵动岛进来都回前台，这一句覆盖两条路径。`flutter test notify_state_test.dart` 20/20 过。审批等未处理项在 App 内会话里仍可见可操作，通知栏留存只是冗余。
+
+### 已完成卡固定住 + 新一轮旧终态卡不撤（12-07，iOS 修复）
+
+**结论**　两个现象一个根源族：判断"该不该收掉这张卡"依赖 Dart 跟踪表（currentSessionId），而它会在任务终态后 reconcile 报 TURN_NOT_ACTIVE 时被清成 null，导致"点岛进来看着已完成会话"的 dismiss 条件永远不成立、卡挂着；同一会话开新一轮时，旧的终态卡也不撤，等新卡建出来才换。修法是**把判断和结束移到 Swift 侧原子完成**，读卡自身的系统状态 + attributes.sessionId（卡还在系统里这两个值就在），不再读 Dart 跟踪表。
+
+**改动**　Swift：ActivityRunner 协议加 currentSessionId（SystemActivityRunner 实现为 activity?.attributes.sessionId；FakeRunner 补 currentSessionId + createdContent，request 时记初始 content、end 时清掉，否则首帧即终态的卡读不到状态）；LiveActivityManager 的 dismissCard() 改成 dismissCardIfTerminal(_ sessionId:)，按卡自身 sessionId 与 currentState 判断再 end；DshGoChannels 的 cardState / dismissLiveCard 两个 case 合并成 dismissLiveCardIfTerminal（带 sessionId 参数）。Dart：NotifyChannel 删 cardState()、dismissLiveCard() 改成 dismissLiveCardIfTerminal(sessionId)；hostLiveActivityBridgeProvider 的两处监听简化——viewedChatProvider 直接调 dismissLiveCardIfTerminal(viewed.sessionId)（不再三段式读卡状态→判断→结束，消除读和结束之间的竞态），currentRunningRelayProvider 在建卡前先 dismiss 该会话的旧终态卡（新一轮撤掉上一轮的"已完成"）。
+
+**验证**　dart analyze 两文件无问题；无残留旧符号引用；LiveActivityManager.swift + LiveActivityModel.swift 联合 swiftc -parse 通过；SystemActivityRunner.swift 单独 parse 通过；flutter test host_live_activity_test.dart live_activity_track_test.dart 7/7 过。dismissCardIfTerminal 的行为回归（FakeRunner 改了 currentState/currentSessionId 实现）只进 Xcode RunnerTests，未经测试。真机验证：跑任务到完成 → 点灵动岛进来 → 卡应立即消失；同一会话发第二轮 → 旧的"已完成"卡在新卡出现前就被撤掉。
+
+**未覆盖（审批中卡住、重进 App 才纠正）**　Host 没把"审批中→运行中"的轮内状态转换上报给 Server，iOS 重进 App 用本地 track 校正才恢复。与"不报终态"同源，判 Host 的账，不在本仓库。
