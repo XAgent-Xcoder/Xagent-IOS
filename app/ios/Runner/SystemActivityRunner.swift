@@ -18,6 +18,9 @@ final class SystemActivityRunner: ActivityRunner {
   /// 回调 (activityId, token) 给 Dart 向 Server 注册 / 轮换订阅。
   var onToken: ((String, String) -> Void)?
 
+  /// 当前卡的真实状态（系统侧）；无卡或卡已被划走时 nil。
+  var currentState: String? { activity?.contentState.state }
+
   /// 接管现存的同 runRef 活跃卡：遍历系统仍在的 Activity 集合（同步属性，不是流），
   /// 找到 runRef 匹配的就返回。活动只有一张时集合只含它；找不到返回 nil，调用方走新建。
   private static func adoptActiveActivity(runRef: String) -> Activity<LiveActivityAttributes>? {

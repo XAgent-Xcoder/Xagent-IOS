@@ -243,7 +243,30 @@ final hostLiveActivityBridgeProvider = Provider<void>((ref) {
           ref.read(hostLiveActivityProvider.notifier).currentSessionId));
     }
   });
+  // 用户查看了本轮终态：点灵动岛深链进来、点横幅进来、或已在 App 内看着该会话。
+  // 此时不等 Server 的延迟 end 推送，本地立即结束卡，展示窗口到此为止。终态判断以
+  // Swift 读出的系统侧真实卡状态为准（任务在后台完成时 Dart 的跟踪标志是过期的）。
+  // 只看"正被跟踪的会话"——别的会话的卡不受影响；非终态（还在跑）不动卡。
+  ref.listen(viewedChatProvider, (_, viewed) {
+    if (viewed == null) return;
+    final trackedSid = ref.read(hostLiveActivityProvider.notifier).currentSessionId;
+    if (trackedSid == null || viewed.sessionId != trackedSid) return;
+    unawaited(_dismissTerminalCard(ref, viewed.sessionId));
+  });
 });
+
+/// 读 Swift 侧当前卡的真实状态；是终态就 end 卡。非终态或无卡不动。
+Future<void> _dismissTerminalCard(Ref ref, String sessionId) async {
+  final channel = ref.read(notifyChannelProvider);
+  final state = await channel.cardState();
+  if (!ref.mounted) return;
+  // 读状态期间可能已切走或换轮：再核一次仍在看同一会话、仍被同一会话跟踪。
+  final viewed = ref.read(viewedChatProvider);
+  if (viewed?.sessionId != sessionId) return;
+  if (ref.read(hostLiveActivityProvider.notifier).currentSessionId != sessionId) return;
+  if (state != 'done' && state != 'failed' && state != 'stopped' && state != 'ended') return;
+  await channel.dismissLiveCard();
+}
 
 /// 条件满足时启动跟踪器：前台 + relay 会话 + 连接可用 + live 开关开。
 ///

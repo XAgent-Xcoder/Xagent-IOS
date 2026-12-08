@@ -8,6 +8,9 @@
 /// 时回调（参数依次为 activityId、token；一期本地建卡不设置，二期 Host 快照建卡时设置）。
 protocol ActivityRunner: AnyObject {
   var onToken: ((String, String) -> Void)? { get set }
+  /// 当前卡的真实状态（ContentState.state）；无卡时 nil。终态判断以系统侧为准，
+  /// 不依赖 Dart 侧可能被后台挂起弄过期的标志。
+  var currentState: String? { get }
   @discardableResult
   func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool
   func update(content: LiveContentState)
@@ -201,6 +204,21 @@ class LiveActivityManager {
     pendingHostSnapshot = nil
     hostRevision = 0
     seenRunRefs = []
+  }
+
+  /// 当前卡显示的状态（系统侧真实值）；无卡时 nil。
+  func cardState() -> String? { runner.currentState }
+
+  /// 用户在 App 内查看了本轮终态（点灵动岛深链进来、点横幅进来、或已在 App 内看着该会话）：
+  /// 主动 end 卡，展示窗口到此为止，不等 Server 的延迟 end 推送。区别于 untrackHost——后者
+  /// 只清跟踪、保留卡。end 的是当前卡（Host 卡或本地卡），随后清跟踪。
+  func dismissCard() {
+    if currentRunRef != nil { runner.end() }
+    currentRunRef = nil
+    noPetState = false
+    revisionCounter = 0
+    pending = nil
+    untrackHost()
   }
 
   /// 回前台补建后台漏掉的 Host 快照（决策 1 的 Host 版）。

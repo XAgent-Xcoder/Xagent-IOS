@@ -18,6 +18,8 @@ final class FakeRunner: ActivityRunner {
   /// 测试用：触发当前 capturedOnToken，模拟系统异步交付 push token。
   func deliverToken(activityId: String, token: String) { capturedOnToken?(activityId, token) }
 
+  var currentState: String? { updates.last?.state }
+
   func request(runRef: String, host: String, sessionId: String, sinceMs: Int, content: LiveContentState) -> Bool {
     requests.append((runRef, host, sessionId, sinceMs))
     return requestSuccess

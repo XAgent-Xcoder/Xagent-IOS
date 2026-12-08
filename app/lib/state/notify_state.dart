@@ -339,6 +339,14 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
       }
     });
     ref.listen(appForegroundProvider, (_, foreground) {
+      if (foreground) {
+        // 打开 App 即视为"已查看"：通知中心里的本 App 通知全部清掉（微信语义）。
+        // 点通知进来、点灵动岛进来都必然回前台，这一句覆盖两条路径。清的是
+        // removeAllDeliveredNotifications——按 App 清，本地横幅与 Server 远程横幅都清，
+        // 不依赖 threadIdentifier（远程横幅没有我们的 group，_seen 的 cancelGroup
+        // 匹配不到它）。审批等未处理项在 App 内的会话里仍能看到并操作，通知栏留着只是冗余。
+        unawaited(_channel.cancelAll());
+      }
       // Leaving the app with a banner up: keep it as a notification.
       final banner = _banner;
       if (!foreground && banner != null) {
