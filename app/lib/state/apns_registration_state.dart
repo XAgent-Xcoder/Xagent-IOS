@@ -8,9 +8,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../remote/relay/dsh_remote_backend.dart';
-import '../notify/notify_state.dart';
+import '../remote/relay/dsh_remote_backend.dart';
+import 'notify_state.dart';
 import 'connection_state.dart';
+import 'hosts_state.dart';
 import 'platform_state.dart';
 
 /// iOS 上把推送地址登记到 Server；其他平台不做任何事。
