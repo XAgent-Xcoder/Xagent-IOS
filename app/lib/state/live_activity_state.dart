@@ -1,8 +1,6 @@
 // Keeps the live activity (lib/notify/live_activity.dart) fed: the global pet
 // state in words, pushed to `dsh/notify` whenever it changes.
 
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../notify/live_activity.dart';
@@ -53,10 +51,19 @@ final livePushProvider = Provider<LivePush>((ref) {
 
 /// Watch it to keep the live activity fed (with the pet overlay's bridge, in
 /// both 原生 and 网页 modes). Equal pushes are not sent twice.
+///
+/// TEMPORARY（生命周期：灵动岛 Host 卡隔离测试结束后移除本 early-return，恢复原推送）：
+/// 一期宠物卡与二期 Host 任务卡共用 LiveActivityManager 的同一个 currentRunRef。
+/// 正常关闭宠物卡（livePushProvider 的 enabled=false / activity=null）会让
+/// planLiveActivity 走到 .end / noPetState 分支，把当时正显示的 **Host 任务卡**
+/// 一并 end 掉——正好误杀被测对象。因此这里直接让一期桥不再调 channel.live()：
+/// noPetState 保持 false、pending 保持 nil，reconcileOnForeground 对 Host 卡不产生
+/// 任何本地路径的副作用，也不再新建宠物卡。宠物叠层（App 内小动画）是独立链路，不受影响。
 final liveActivityBridgeProvider = Provider<void>((ref) {
+  // TEMPORARY: kill the phase-1 pet-card push for Host-card isolation testing.
   ref.listen<LivePush>(livePushProvider, (previous, next) {
-    if (previous == next) return;
-    unawaited(ref.read(notifyChannelProvider).live(next));
+    return; // do NOT call channel.live(next) — see doc above.
+    // unawaited(ref.read(notifyChannelProvider).live(next));
   }, fireImmediately: true);
 });
 
