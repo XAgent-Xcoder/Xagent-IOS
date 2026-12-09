@@ -910,6 +910,12 @@ class ChatController extends Notifier<ChatState> {
     // cards forwarded only by the previous watch and settled while it was away.
     // Retire local cards before replay; consent and in-flight answers stay intact.
     _retireHostRequests();
+    // A remote (relay) Host's default window (50 turns / 500 messages) can be
+    // multi-MB over the tunnel, yet the first screen shows only a few turns.
+    // Tighten it for relay hosts; `loadOlder` pages back at the full window.
+    // Local engines pass the client default literals — never null, which the
+    // Host would answer with its own mid-turn cut.
+    final remote = ref.read(activeHostProvider).kind == HostKind.relay;
     _sub = client
         .watch(
           sessionId,
@@ -918,6 +924,8 @@ class ChatController extends Notifier<ChatState> {
             includeSyncEvents: true,
             activate: true,
             snapshotFirst: RecoveryFlags.current.snapshotFirst,
+            turnWindow: remote ? const TurnWindow(15, 2) : const TurnWindow(50, 2),
+            maxMessages: remote ? 200 : 500,
             activationAllowed: () {
               if (!current()) return false;
               return _activationAllowed;
