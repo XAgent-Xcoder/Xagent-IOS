@@ -21,11 +21,20 @@
 library;
 
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+
+/// Encodes a snapshot's wire frame to UTF-8 bytes. Top-level so it can cross
+/// the isolate boundary inside [Isolate.run]. [frame] is the pure JSON map from
+/// `SessionSnapshotEvent.toJson()` — never the event itself, whose
+/// `followEpoch.generation` is statically `Object?` and not guaranteed sendable.
+Uint8List _encodeSnapshotFrame(Map<String, Object?> frame) =>
+    utf8.encode(jsonEncode(frame));
 
 /// The local snapshot cache behind the cold-start first screen. Rooted in the
 /// App's private support directory; tests override it with a temp directory.
@@ -77,7 +86,7 @@ class SessionSnapshotCache {
   Future<void> write(String account, String host, String session, SessionSnapshotEvent snapshot) async {
     if (!_safeSegment(account) || !_safeSegment(host) || !_safeSegment(session)) return;
     final frame = snapshot.toJson();
-    final bytes = utf8.encode(jsonEncode(frame));
+    final bytes = await Isolate.run(() => _encodeSnapshotFrame(frame));
     if (bytes.length > maxBytes) return; // oversized: skip, read degrades to null
     final file = _file(account, host, session);
     try {

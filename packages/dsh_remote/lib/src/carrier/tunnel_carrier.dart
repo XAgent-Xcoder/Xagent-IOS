@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart';
@@ -142,6 +143,19 @@ const int remoteTransferChunkBytes = 512 * 1024;
 
 /// Largest transferred request or response.
 const int maxRemoteTransferBytes = 288 * 1024 * 1024;
+
+/// Above this many assembled bytes, the transfer's `utf8.decode` + `jsonDecode`
+/// runs on a background isolate instead of the UI thread. Below it the decode
+/// is cheap enough that an isolate's spawn cost would dominate.
+const int _isolateDecodeThreshold = 128 * 1024;
+
+/// Decodes a transferred snapshot's bytes to a JSON map. Top-level so it can
+/// cross an isolate boundary inside [Isolate.run]. Returns `null` when the
+/// payload is not a JSON object.
+Map<String, Object?>? _decodeTransferJson(Uint8List raw) {
+  final decoded = jsonDecode(utf8.decode(raw));
+  return decoded is Map<String, Object?> ? decoded : null;
+}
 
 /// One live, authenticated connection to a Host, after
 /// `harness.transport.describe`.
@@ -698,8 +712,12 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
         }
         out.add(bytes);
       }
-      final text = utf8.decode(out.takeBytes());
-      final decoded = tryDecodeJson(text);
+      final raw = out.takeBytes();
+      // Large transfers decode on a background isolate; small ones stay
+      // inline, where the isolate's spawn cost would dominate.
+      final decoded = raw.length >= _isolateDecodeThreshold
+          ? await Isolate.run(() => tryDecodeJson(utf8.decode(raw)))
+          : tryDecodeJson(utf8.decode(raw));
       if (decoded == null) throw DshProtocolException('$endpoint: remote transfer is not JSON');
       return decoded;
     } finally {
@@ -985,7 +1003,12 @@ class _TunnelLink implements DshMuxLink {
         }
         out.add(decoded);
       }
-      final frame = asMap(jsonDecode(utf8.decode(out.takeBytes())));
+      final raw = out.takeBytes();
+      // Large transfers decode on a background isolate; small ones stay
+      // inline, where the isolate's spawn cost would dominate.
+      final frame = raw.length >= _isolateDecodeThreshold
+          ? await Isolate.run(() => _decodeTransferJson(raw))
+          : _decodeTransferJson(raw);
       if (frame == null ||
           frame['streamId'] != streamId ||
           frame['hasValue'] != true ||
