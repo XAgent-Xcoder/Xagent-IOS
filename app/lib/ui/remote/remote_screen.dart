@@ -393,13 +393,34 @@ class _SshRow extends ConsumerWidget {
 
 // ── DSH Remote account ───────────────────────────────────────────────────────
 
-class _RelaySection extends ConsumerWidget {
+class _RelaySection extends ConsumerStatefulWidget {
   const _RelaySection({required this.onUse});
 
   final ValueChanged<HostRef> onUse;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_RelaySection> createState() => _RelaySectionState();
+}
+
+class _RelaySectionState extends ConsumerState<_RelaySection> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final account = ref.read(relayAccountProvider).value;
+      if (account != null &&
+          account.signedIn &&
+          !account.refreshing &&
+          (account.hosts.isEmpty || account.hostsFailed)) {
+        unawaited(ref.read(relayAccountProvider.notifier).refresh());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onUse = widget.onUse;
     final l10n = context.l10n;
     final async = ref.watch(relayAccountProvider);
     final account = async.value ?? const RelayAccountState();

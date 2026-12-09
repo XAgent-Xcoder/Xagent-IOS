@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../state/ios_update_state.dart';
 import '../../state/notify_state.dart' show launchNoticeShownProvider;
+import '../../state/platform_state.dart';
 import '../../state/update_state.dart';
 import 'update_sheet.dart';
 
@@ -31,7 +33,11 @@ class _UpdateLaunchCheckState extends ConsumerState<UpdateLaunchCheck> {
   void initState() {
     super.initState();
     _timer = Timer(widget.delay, () => unawaited(_run()));
-    _lifecycle = AppLifecycleListener(onResume: () => unawaited(ref.read(appUpdateProvider.notifier).onAppResumed()));
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!ref.read(isIosProvider)) unawaited(ref.read(appUpdateProvider.notifier).onAppResumed());
+      },
+    );
   }
 
   @override
@@ -43,14 +49,17 @@ class _UpdateLaunchCheckState extends ConsumerState<UpdateLaunchCheck> {
 
   Future<void> _run() async {
     if (!mounted) return;
-    final offer = await ref.read(appUpdateProvider.notifier).autoCheckIfDue();
+    final isIos = ref.read(isIosProvider);
+    final offer = isIos
+        ? await ref.read(iosUpdateProvider.notifier).autoCheckIfDue()
+        : await ref.read(appUpdateProvider.notifier).autoCheckIfDue();
     if (!offer || !mounted) return;
     // Don't cover a page or sheet the person is in, or interrupt typing (raw
     // view insets: a Scaffold on the way may have consumed the keyboard's).
     // The mark in 设置 → 关于 stays either way.
     if (ModalRoute.of(context)?.isCurrent == false || View.of(context).viewInsets.bottom > 0) return;
     ref.read(launchNoticeShownProvider.notifier).set(true);
-    await showUpdateSheet(context);
+    await (isIos ? showIosUpdateSheet(context) : showUpdateSheet(context));
   }
 
   @override

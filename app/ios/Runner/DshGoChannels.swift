@@ -64,6 +64,7 @@ final class DshGoChannels {
   private let filesChannel: FlutterMethodChannel
   private let diagnosticsChannel: FlutterMethodChannel
   private let authChannel: FlutterMethodChannel
+  private let updateChannel: FlutterMethodChannel
   private let binaryMessenger: FlutterBinaryMessenger
   private let stubChannelNames: [String]
   private var tapSink: FlutterEventSink?
@@ -130,13 +131,15 @@ final class DshGoChannels {
     filesChannel = FlutterMethodChannel(name: "dsh/files", binaryMessenger: messenger)
     diagnosticsChannel = FlutterMethodChannel(name: "dsh/diagnostics", binaryMessenger: messenger)
     authChannel = FlutterMethodChannel(name: "dsh/auth", binaryMessenger: messenger)
-    // Android 专属：本地引擎、手机操控、小组件、启动视频、快捷方式、动态色、更新、统计、
+    updateChannel = FlutterMethodChannel(name: "dsh/update", binaryMessenger: messenger)
+    // Android 专属：本地引擎、手机操控、小组件、启动视频、快捷方式、动态色、统计、
     // 媒体、宠物、island、声音、native-files/media、性能、web-files（WKWebView 自管）。
+    // dsh/update 的 info 在 wireUpdate 里回传 Bundle.main 版本号，其余方法仍返回 notImplemented。
     stubChannelNames = [
       "dsh/runtime", "dsh/runtime/events", "dsh/phone", "dsh/phone/events", "dsh/phone/preview",
       "dsh/launcher_icon", "dsh/shortcuts", "dsh/picture_shortcut", "dsh/pet_overlay",
       "dsh/companion_widget", "dsh/companion_voice", "dsh/islands", "dsh/launch", "dsh/launch_clip",
-      "dsh/dynamic_color", "dsh/update", "dsh/usage", "dsh/media", "dsh/media_video",
+      "dsh/dynamic_color", "dsh/usage", "dsh/media", "dsh/media_video",
       "dsh/native-files", "dsh/native-media", "dsh/native-media/events", "dsh/performance",
       "dsh/performance/events", "dsh/voice", "dsh/voice/events", "dsh/web-files",
     ]
@@ -165,6 +168,7 @@ final class DshGoChannels {
     wireFiles()
     wireDiagnostics()
     wireAuth()
+    wireUpdate()
   }
 
   // ── 通用桩 ──────────────────────────────────────────────────────────
@@ -185,6 +189,26 @@ final class DshGoChannels {
       case "initializePairingScanner": result(nil) // ML Kit 专属，iOS 无
       case "setRefreshRateMode": result(nil) // CADisplayLink 降频超出"少量 Swift"
       default: result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  // ── dsh/update：仅回传 Info.plist 真实版本，其余 APK 安装方法保持 notImplemented ──
+  private func wireUpdate() {
+    updateChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "info":
+        let info = Bundle.main.infoDictionary
+        var map: [String: Any] = [:]
+        if let versionName = info?["CFBundleShortVersionString"] as? String {
+          map["versionName"] = versionName
+        }
+        if let buildStr = info?["CFBundleVersion"] as? String, let versionCode = Int(buildStr) {
+          map["versionCode"] = versionCode
+        }
+        result(map)
+      default:
+        result(FlutterMethodNotImplemented)
       }
     }
   }

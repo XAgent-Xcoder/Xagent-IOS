@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/ios_update_state.dart';
+import '../../state/platform_state.dart';
 import '../../state/update_state.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
@@ -20,10 +22,37 @@ class AppUpdateTiles extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final update = ref.watch(appUpdateProvider);
-    final controller = ref.read(appUpdateProvider.notifier);
     final tint = this.tint;
     final l10n = context.l10n;
+    if (ref.watch(isIosProvider)) {
+      final ios = ref.watch(iosUpdateProvider);
+      final iosController = ref.read(iosUpdateProvider.notifier);
+      final checking = ios.check == UpdateCheckPhase.checking;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SettingsTile(
+            icon: tint == null ? null : AppIcons.checkUpdate,
+            tint: tint ?? 0,
+            spot: Spots.updateCheck,
+            value: _iosValue(context, ios),
+            onTap: checking ? null : () => unawaited(checkForUpdates(context, ref)),
+            chevron: !checking,
+          ),
+          const SizedBox(height: 2),
+          SettingsSwitchTile(
+            icon: tint == null ? null : AppIcons.autoUpdate,
+            tint: tint ?? 0,
+            spot: Spots.updateAuto,
+            subtitle: l10n.updateAutoCheckDaily,
+            value: ios.autoCheck,
+            onChanged: (v) => unawaited(iosController.setAutoCheck(v)),
+          ),
+        ],
+      );
+    }
+    final update = ref.watch(appUpdateProvider);
+    final controller = ref.read(appUpdateProvider.notifier);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -46,6 +75,25 @@ class AppUpdateTiles extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  Widget? _iosValue(BuildContext context, IosUpdateState ios) {
+    final colors = DshColors.of(context);
+    final l10n = context.l10n;
+    if (ios.check == UpdateCheckPhase.checking) {
+      return const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (ios.hasUpdate) {
+      if (ios.isSkipped) {
+        return Text(l10n.updateTileSkipped(ios.latest!.version.name), style: TextStyle(color: colors.textTertiary));
+      }
+      return UpdateBadge(l10n.updateTileNewVersion(ios.latest!.version.name));
+    }
+    return switch (ios.check) {
+      UpdateCheckPhase.upToDate => Text(l10n.updateTileUpToDate),
+      UpdateCheckPhase.unavailable => Text(l10n.updateTileUnavailable, style: TextStyle(color: colors.textTertiary)),
+      _ => null,
+    };
   }
 
   Widget? _value(BuildContext context, AppUpdateState update) {

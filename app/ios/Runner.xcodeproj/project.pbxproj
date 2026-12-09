@@ -13,12 +13,14 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		7CDD2DB230C66203000AE716 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */; };
+		7CDD2DB330C66203000AE716 /* LiveActivityModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70800A2B3C4 /* LiveActivityModel.swift */; };
+		7CDD2DB430C66203000AE716 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */; };
 		88AB00010000000000000010 /* LiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000001 /* LiveActivityWidget.swift */; };
 		88AB00010000000000000011 /* LiveActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000002 /* LiveActivityViews.swift */; };
 		88AB00010000000000000012 /* LiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70803A2B3C4 /* LiveActivityAttributes.swift */; };
-		88AB00010000000000000014 /* LiveActivityWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000004 /* LiveActivityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeaders, ); }; };
 		88AB00010000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000016 /* Assets.xcassets */; };
-		88AB00010000000000000020 /* Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000003 /* Info.plist */; };
+		88AB00010000000000000014 /* LiveActivityWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 88AB00010000000000000004 /* LiveActivityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeaders, ); }; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
@@ -29,14 +31,6 @@
 		F1A2B3C4D5E6F70805A2B3C4 /* LiveActivityModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70806A2B3C4 /* LiveActivityModelTests.swift */; };
 		F1A2B3C4D5E6F70807A2B3C4 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70808A2B3C4 /* LiveActivityManager.swift */; };
 		F1A2B3C4D5E6F70809A2B3C4 /* LiveActivityManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7080AA2B3C4 /* LiveActivityManagerTests.swift */; };
-		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
-		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
-		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
-		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
-		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
-		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
-		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
-		A1B2C3D4E5F6071800A9BCDE /* DshGoChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6071900A9BCDE /* DshGoChannels.swift */; };
 		F1A2B3C4D5E6F7080B /* SystemActivityRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7080C /* SystemActivityRunner.swift */; };
 		F1A2B3C4D5E6F7080F /* ContentStateFixture.json in Resources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70810 /* ContentStateFixture.json */; };
 /* End PBXBuildFile section */
@@ -86,12 +80,12 @@
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
-		7C2131D530B6850300FE320A /* Runner copy-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Runner copy-Info.plist"; path = "/Users/joseph/projects/Xagent-IOS/app/ios/Runner copy-Info.plist"; sourceTree = "<absolute>"; };
+		7C653D7430C945110014E2EF /* LiveActivityWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LiveActivityWidget.entitlements; sourceTree = "<group>"; };
 		88AB00010000000000000001 /* LiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityWidget.swift; sourceTree = "<group>"; };
 		88AB00010000000000000002 /* LiveActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityViews.swift; sourceTree = "<group>"; };
 		88AB00010000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		88AB00010000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		88AB00010000000000000004 /* LiveActivityWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		88AB00010000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
 		97C146EE1CF9000F007C117D /* Runner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Runner.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -137,10 +131,11 @@
 		88AB00010000000000000005 /* LiveActivityWidget */ = {
 			isa = PBXGroup;
 			children = (
+				7C653D7430C945110014E2EF /* LiveActivityWidget.entitlements */,
 				88AB00010000000000000001 /* LiveActivityWidget.swift */,
 				88AB00010000000000000002 /* LiveActivityViews.swift */,
 				88AB00010000000000000003 /* Info.plist */,
-			88AB00010000000000000016 /* Assets.xcassets */,
+				88AB00010000000000000016 /* Assets.xcassets */,
 			);
 			path = LiveActivityWidget;
 			sourceTree = "<group>";
@@ -164,7 +159,6 @@
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
-				7C2131D530B6850300FE320A /* Runner copy-Info.plist */,
 				88AB00010000000000000005 /* LiveActivityWidget */,
 			);
 			sourceTree = "<group>";
@@ -377,7 +371,7 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				F1A2B3C4D5E6F70804A2B3C4 /* LiveActivityModel.swift in Sources */,
 				F1A2B3C4D5E6F70805A2B3C4 /* LiveActivityModelTests.swift in Sources */,
-				F1A2B3C4D5E6F70807A2B3C4 /* LiveActivityManager.swift in Sources */,
+				7CDD2DB230C66203000AE716 /* LiveActivityManager.swift in Sources */,
 				F1A2B3C4D5E6F70809A2B3C4 /* LiveActivityManagerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -386,8 +380,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F1A2B3C4D5E6F70801A2B3C4 /* LiveActivityModel.swift in Sources */,
-				F1A2B3C4D5E6F70807A2B3C4 /* LiveActivityManager.swift in Sources */,
+				7CDD2DB330C66203000AE716 /* LiveActivityModel.swift in Sources */,
+				7CDD2DB430C66203000AE716 /* LiveActivityManager.swift in Sources */,
 				88AB00010000000000000010 /* LiveActivityWidget.swift in Sources */,
 				88AB00010000000000000011 /* LiveActivityViews.swift in Sources */,
 				88AB00010000000000000012 /* LiveActivityAttributes.swift in Sources */,
@@ -519,7 +513,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.xcoder.dshApp.RunnerTests;
@@ -536,7 +530,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.xcoder.dshApp.RunnerTests;
@@ -551,7 +545,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.xcoder.dshApp.RunnerTests;
@@ -564,7 +558,13 @@
 		7C2131F030B6E05D00FE320A /* Profile */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = LiveActivityWidget/LiveActivityWidget.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 8DW9S22RAU;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]" = com.xcoder.agentport.ios.LiveActivityWidget;
 				PRODUCT_NAME = LiveActivityWidget;
+				PROVISIONING_PROFILE_SPECIFIER = "";
 			};
 			name = Profile;
 		};
@@ -572,8 +572,9 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = LiveActivityWidget/LiveActivityWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 8DW9S22RAU;
 				INFOPLIST_FILE = LiveActivityWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -590,8 +591,9 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = LiveActivityWidget/LiveActivityWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 8DW9S22RAU;
 				INFOPLIST_FILE = LiveActivityWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -656,8 +658,8 @@
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
-			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -723,6 +725,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/RunnerDebug.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 8DW9S22RAU;
 				ENABLE_BITCODE = NO;
@@ -737,7 +740,6 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
-				CODE_SIGN_ENTITLEMENTS = Runner/RunnerDebug.entitlements;
 			};
 			name = Debug;
 		};
@@ -747,6 +749,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/RunnerRelease.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 8DW9S22RAU;
 				ENABLE_BITCODE = NO;
@@ -760,7 +763,6 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
-				CODE_SIGN_ENTITLEMENTS = Runner/RunnerRelease.entitlements;
 			};
 			name = Release;
 		};

@@ -784,7 +784,7 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
   }
 
   Future<void> refresh() async {
-    if (!_now.signedIn) return;
+    if (!_now.signedIn || _now.refreshing) return;
     final backend = _backend;
     final epoch = _epoch;
     state = AsyncData(_now.copyWith(refreshing: true));

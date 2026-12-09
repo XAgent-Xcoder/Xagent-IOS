@@ -199,15 +199,14 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     });
     // Cold-start race (the sidebar list's version of cc0637f's chat fix): a
     // relay host's build() runs before the async account resolves, so the
-    // conn==null branch reads an empty cache and returns. When the account
-    // lands and we are still on a cached (conn==null) list, re-read the disk
-    // cache and publish it; a live list replaces it the moment the relay mux
-    // comes up.
+    // initial cache read returns empty. When the account lands and no live list
+    // has arrived yet (whether still offline or already connecting), re-read
+    // the disk cache and publish it; a live list replaces it once it lands.
     ref.listen(
       relayAccountProvider.select((a) => a.value?.signedIn ?? false),
       (previous, signedIn) {
         if (!signedIn) return;
-        if (ref.read(readListLiveConnectionProvider) != null) return; // a live list owns the drawer now
+        if (_origin != null) return; // a live list owns the drawer now
         if (ref.read(activeHostProvider).kind != HostKind.relay) return;
         unawaited(_warmSessionList());
       },
@@ -295,6 +294,9 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       unawaited(sub.cancel());
       unawaited(workspaces.cancel());
     });
+    if (_origin == null && host.kind == HostKind.relay) {
+      unawaited(_warmWhileLoading(r, host, seq));
+    }
     return _buildRead = _load(r, conn.client, seq, identity);
   }
 
@@ -322,22 +324,27 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     return _visible();
   }
 
+  /// Publishes the on-disk session list while `conn != null` is still awaiting
+  /// the first live `session/list` response, so the drawer shows previous
+  /// conversations instead of a skeleton during cold-start / reconnect.
+  Future<void> _warmWhileLoading(Ref r, HostRef host, int seq) async {
+    final cached = await _cachedSessionList(r, host);
+    if (cached.isEmpty || !r.mounted || seq != _loadSeq || _origin != null) return;
+    state = AsyncData(r.read(readListCacheProvider).stamp(cached, null, Object()));
+  }
+
   /// Re-reads the on-disk session list for the active relay host and publishes
-  /// it when we are still on a cached (no-live-list) drawer. The account
-  /// resolved after build() ran, so the build's conn==null branch saw an empty
-  /// account and returned an empty cache; this is the second read. A live list
-  /// replaces it the instant it lands.
+  /// it when no authoritative live list has landed yet. Handles the cold-start
+  /// race where `relayAccountProvider` resolves after `build()` already ran
+  /// (either while still offline or while `listSessions()` is in flight).
   Future<void> _warmSessionList() async {
-    if (!ref.mounted) return;
-    if (ref.read(readListLiveConnectionProvider) != null) return; // replaced already
-    if (ref.read(activeHostProvider).kind != HostKind.relay) return;
+    if (!ref.mounted || _origin != null) return;
     final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    final seq = _loadSeq;
     final cached = await _cachedSessionList(ref, host);
-    if (cached.isEmpty) return;
-    if (!ref.mounted) return;
-    if (ref.read(readListLiveConnectionProvider) != null) return; // replaced during the read
-    _all = cached;
-    if (state.hasValue && !state.isLoading) state = AsyncData(_visible());
+    if (cached.isEmpty || !ref.mounted || seq != _loadSeq || _origin != null) return;
+    state = AsyncData(ref.read(readListCacheProvider).stamp(cached, null, Object()));
   }
 
   /// Reads the last cached session list for this host, if any. Only relay hosts

@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/ios_update_state.dart';
+import '../../state/platform_state.dart';
 import '../../state/star_prompt.dart' show starPromptGateProvider, starPromptProvider;
 import '../../state/update_state.dart';
 import '../../update/release.dart' show releaseNotesFor;
@@ -25,12 +27,38 @@ import '../common/brief_notice.dart';
 
 /// The update offer: version, size, notes, and the download → install flow
 /// (progress lives in [appUpdateProvider], so closing the sheet doesn't stop it).
-Future<void> showUpdateSheet(BuildContext context) =>
-    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const UpdateSheet());
+/// On iOS, shows the App Store update sheet driven by [iosUpdateProvider].
+Future<void> showUpdateSheet(BuildContext context) {
+  if (Theme.of(context).platform == TargetPlatform.iOS) return showIosUpdateSheet(context);
+  return showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const UpdateSheet());
+}
+
+/// iOS App Store update offer sheet driven by [iosUpdateProvider].
+Future<void> showIosUpdateSheet(BuildContext context) =>
+    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const IosUpdateSheet());
 
 /// Looks for an update on request (设置 → 关于): opens the sheet when there is
 /// one, otherwise says so in a snack bar.
 Future<void> checkForUpdates(BuildContext context, WidgetRef ref) async {
+  if (ref.read(isIosProvider)) {
+    final iosController = ref.read(iosUpdateProvider.notifier);
+    await iosController.ready;
+    if (!context.mounted) return;
+    if (ref.read(iosUpdateProvider).hasUpdate) return showIosUpdateSheet(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final phase = await iosController.check();
+    if (!context.mounted) return;
+    switch (phase) {
+      case UpdateCheckPhase.available:
+        await showIosUpdateSheet(context);
+      case UpdateCheckPhase.upToDate:
+        messenger?.showBriefNotice(context.l10n.updateUpToDate);
+      case UpdateCheckPhase.unavailable:
+        messenger?.showSnackBar(SnackBar(content: Text(context.l10n.updateCheckUnavailable)));
+      case UpdateCheckPhase.idle || UpdateCheckPhase.checking:
+    }
+    return;
+  }
   final controller = ref.read(appUpdateProvider.notifier);
   await controller.ready;
   if (!context.mounted) return;
@@ -100,6 +128,95 @@ class UpdateSheet extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<UpdateSheet> createState() => _UpdateSheetState();
+}
+
+/// Lightweight iOS update sheet: version, release notes, "Update now" (opens
+/// App Store) and "Skip this version".
+class IosUpdateSheet extends ConsumerWidget {
+  const IosUpdateSheet({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    final ios = ref.watch(iosUpdateProvider);
+    final current = ref.watch(appUpdateProvider.select((s) => s.current));
+    final release = ios.latest;
+    if (release == null) return const SizedBox.shrink();
+    final versionLabel = release.version.build == null
+        ? 'v${release.version.name}'
+        : 'v${release.version.name} (${release.version.build})';
+    final currentLabel = current.build == null ? current.name : '${current.name} (${current.build})';
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetTitleBar(l10n.updateNewVersionFound),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const BrandMark(size: 40, tile: true),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(versionLabel, style: AppType.tabular(theme.textTheme.titleMedium!)),
+                        const SizedBox(height: 2),
+                        Text(
+                          l10n.updateCurrentVersion(currentLabel),
+                          style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(l10n.updateReleaseNotes, style: theme.textTheme.labelLarge),
+              const SizedBox(height: 8),
+              if (release.notes.isNotEmpty)
+                MarkdownBody(text: release.notes, selectable: false)
+              else
+                Text(
+                  l10n.updateNoReleaseNotes,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: colors.textSecondary),
+                ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () async {
+                  final ok = await launchUrl(release.appStoreUrl, mode: LaunchMode.externalApplication);
+                  if (!ok && context.mounted) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        content: Text(l10n.updateBrowserOpenFailed(release.appStoreUrl.host, release.appStoreUrl.path)),
+                      ),
+                    );
+                  }
+                },
+                child: Text(l10n.updateUpdateNow),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () async {
+                  await ref.read(iosUpdateProvider.notifier).skipCurrent();
+                  if (context.mounted) Navigator.of(context).pop();
+                },
+                child: Text(l10n.updateSkipVersion),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _UpdateSheetState extends ConsumerState<UpdateSheet> {

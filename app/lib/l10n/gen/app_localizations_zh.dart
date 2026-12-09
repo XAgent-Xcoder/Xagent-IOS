@@ -8707,10 +8707,10 @@ class L10nZh extends L10n {
   String get hubTableTintNoneHint => '只剩网格线，最轻';
 
   @override
-  String get hubAbout => '关于 AgentPort';
+  String get hubAbout => '关于 Xagent';
 
   @override
-  String get hubAboutAuthor => 'AgentPort 原作者';
+  String get hubAboutAuthor => 'Xagent 原作者';
 
   @override
   String get hubAboutBilibili => 'B站主页';

@@ -9191,10 +9191,10 @@ class L10nEn extends L10n {
   String get hubTableTintNoneHint => 'Grid lines only, the lightest';
 
   @override
-  String get hubAbout => 'About AgentPort';
+  String get hubAbout => 'About Xagent';
 
   @override
-  String get hubAboutAuthor => 'Original author of AgentPort';
+  String get hubAboutAuthor => 'Original author of Xagent';
 
   @override
   String get hubAboutBilibili => 'Bilibili profile';

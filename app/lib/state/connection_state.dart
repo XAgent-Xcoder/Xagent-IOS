@@ -225,6 +225,18 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
       final statuses = link.statuses.listen((status) {
         if (status.phase == HostLinkPhase.failed && status.error?.kind == HostLinkErrorKind.notLoggedIn) {
           unawaited(ref.read(relayAccountProvider.notifier).recheck());
+        } else if (status.phase == HostLinkPhase.connected) {
+          // A cold-start listHosts() can fail before the network settles, leaving
+          // hostsFailed=true even after the relay link itself comes up. Refresh
+          // once on connect so the sidebar switcher and Remote screen recover
+          // automatically without a manual tap.
+          final account = ref.read(relayAccountProvider).value;
+          if (account != null &&
+              account.signedIn &&
+              !account.refreshing &&
+              (account.hosts.isEmpty || account.hostsFailed)) {
+            unawaited(ref.read(relayAccountProvider.notifier).refresh());
+          }
         }
       });
       ref.onDispose(() {

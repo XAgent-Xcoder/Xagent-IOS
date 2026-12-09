@@ -77,13 +77,34 @@ Future<void> showHostSheet(BuildContext context, {required VoidCallback onManage
   return showAppSheet<void>(context, isScrollControlled: true, builder: (sheet) => HostSheet(onManage: onManage));
 }
 
-class HostSheet extends ConsumerWidget {
+class HostSheet extends ConsumerStatefulWidget {
   const HostSheet({super.key, required this.onManage});
 
   final VoidCallback onManage;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HostSheet> createState() => _HostSheetState();
+}
+
+class _HostSheetState extends ConsumerState<HostSheet> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final account = ref.read(relayAccountProvider).value;
+      if (account != null &&
+          account.signedIn &&
+          !account.refreshing &&
+          (account.hosts.isEmpty || account.hostsFailed)) {
+        unawaited(ref.read(relayAccountProvider.notifier).refresh());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onManage = widget.onManage;
     final l10n = context.l10n;
     final active = ref.watch(activeHostProvider);
     final ssh = ref.watch(hostsProvider.select((s) => s.ssh));
