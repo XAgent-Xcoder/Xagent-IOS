@@ -88,12 +88,16 @@ class _StatusDotState extends State<StatusDot> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacity,
-      child: Container(
-        width: widget.size,
-        height: widget.size,
-        decoration: BoxDecoration(color: StatusDot.colorFor(context, widget.tone), shape: BoxShape.circle),
+    // Confine the breathing repaint to the dot itself: without a boundary the
+    // 60fps fade would otherwise lift the outer glass / backdrop with it.
+    return RepaintBoundary(
+      child: FadeTransition(
+        opacity: _opacity,
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(color: StatusDot.colorFor(context, widget.tone), shape: BoxShape.circle),
+        ),
       ),
     );
   }

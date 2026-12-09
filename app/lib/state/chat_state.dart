@@ -478,11 +478,9 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> _warmFromCache(String accountId, String hostId) async {
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
-    final frame = await cache.read(accountId, hostId, sessionId);
-    if (frame == null) return;
+    final snapshot = await cache.read(accountId, hostId, sessionId);
+    if (snapshot == null) return;
     if (_transcript.items.isNotEmpty) return; // a snapshot landed meanwhile
-    final snapshot = parseFollowFrame(sessionId, frame);
-    if (snapshot is! SessionSnapshotEvent) return;
     _transcript.apply(snapshot);
     state = _retained(loading: false);
   }
@@ -669,6 +667,7 @@ class ChatController extends Notifier<ChatState> {
       _flush = null;
       _stopTimeout?.cancel();
       _awayTimer?.cancel();
+      _sessionAwayTimer?.cancel();
       unawaited(_sub?.cancel());
       unawaited(_states?.cancel());
     });
@@ -697,6 +696,12 @@ class ChatController extends Notifier<ChatState> {
     } else {
       _onScreen(ref.read(appForegroundProvider), building: true);
       ref.listen(appForegroundProvider, (_, onScreen) => _onScreen(onScreen));
+      // Quiet a running remote conversation the moment the person switches to
+      // another session (they're not watching this one's tokens). Restores the
+      // stream when they come back. Local (same-clock) hosts already fold the
+      // token stream into the app's foreground/background lifecycle.
+      _onViewed(ref.read(currentSessionProvider) == sessionId, building: true);
+      ref.listen(currentSessionProvider, (previous, next) => _onViewed(next == sessionId));
     }
     // Token speed and compaction for the activity pill (see run_pulse.dart).
     final pulse = ref.watch(runPulseProvider(sessionId));
@@ -721,30 +726,53 @@ class ChatController extends Notifier<ChatState> {
   Timer? _awayTimer;
   bool _awayLong = false;
 
-  /// Remote hosts relay every streamed token as a frame of its own. While
-  /// the app has been out of sight for [quietAfter], a running conversation
-  /// follows without them (durable events, approvals and turn ends still
-  /// arrive); back on screen it takes them up again from a fresh snapshot.
+  /// How long this conversation may go unviewed (the app is up, the person is
+  /// on a different session) before a running conversation stops its token
+  /// stream. Without this, every running task you've looked at keeps its
+  /// assistantStream, RunPulse and 32ms publish loop alive in the background,
+  /// and several of them push the foreground CPU up at once.
+  static const switchQuietAfter = Duration(seconds: 3);
+  Timer? _sessionAwayTimer;
+  bool _viewedAway = false;
+
+  /// Remote hosts relay every streamed token as a frame of its own. While the
+  /// app has been out of sight for [quietAfter], or this conversation has gone
+  /// unviewed for [switchQuietAfter], a running conversation follows without
+  /// the token stream (durable events, approvals and turn ends still arrive);
+  /// when either reason clears it takes them up again from a fresh snapshot.
   bool _quiet = false;
 
   void _onScreen(bool onScreen, {bool building = false}) {
     _awayTimer?.cancel();
     _awayLong = false;
     if (!onScreen) {
+      // Timer fires after build, so it always wants a relisten.
       _awayTimer = Timer(quietAfter, () {
         _awayLong = true;
-        _quietIfRunning();
+        _reconsiderQuiet();
       });
-    } else if (_quiet) {
-      _quiet = false;
-      if (!building) _relisten();
     }
+    _reconsiderQuiet(building: building);
   }
 
-  void _quietIfRunning() {
-    if (!_awayLong || _quiet || !ref.mounted || !_transcript.running) return;
-    _quiet = true;
-    _relisten();
+  void _onViewed(bool viewed, {bool building = false}) {
+    _sessionAwayTimer?.cancel();
+    _viewedAway = false;
+    if (!viewed) {
+      _sessionAwayTimer = Timer(switchQuietAfter, () {
+        _viewedAway = true;
+        _reconsiderQuiet();
+      });
+    }
+    _reconsiderQuiet(building: building);
+  }
+
+  void _reconsiderQuiet({bool building = false}) {
+    if (!ref.mounted) return;
+    final next = (_awayLong || _viewedAway) && _transcript.running;
+    if (next == _quiet) return;
+    _quiet = next;
+    if (!building) _relisten();
   }
 
   void _relisten() {
@@ -915,7 +943,11 @@ class ChatController extends Notifier<ChatState> {
             final before = reconcile ? _inboxIds() : const <String>{};
             if (event is SessionSnapshotEvent) _trackSnapshotClaims(event.events);
             final changed = _transcript.apply(event);
-            if (_awayLong && !_quiet && _transcript.running) scheduleMicrotask(_quietIfRunning);
+            // A running event arriving while we are away (app backgrounded long, or
+            // the user switched to another session) re-evaluates the quiet state so
+            // a turn that starts during the away window quiets on the spot, not just
+            // when the away timer fires.
+            if ((_awayLong || _viewedAway) && !_quiet && _transcript.running) scheduleMicrotask(_reconsiderQuiet);
             if (reconcile) {
               final removed = before.difference(_inboxIds());
               if (event is InboxSplicedEvent && !event.canceled) {

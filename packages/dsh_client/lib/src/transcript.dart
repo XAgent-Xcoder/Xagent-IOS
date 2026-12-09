@@ -168,6 +168,7 @@ class ChatTranscript {
   final Map<String, UserQuestionRequest> _questions = {};
   Map<String, List<Message>> _inbox = const {'next-turn': [], 'next-step': []};
   List<ChatItem>? _durable;
+  Set<String>? _durableKeys;
   _DurableFold? _durableFold;
   final List<SessionLogEvent> _durableTail = [];
   bool? _derivedRunning;
@@ -278,7 +279,10 @@ class ChatTranscript {
     }
     // An appended event the fold ignores (turn start, usage, model, title…)
     // keeps the built items, and the list: nothing shown changed.
-    if (appended == null || _DurableFold.folds(appended, showSyntheticUserMessages)) _durable = null;
+    if (appended == null || _DurableFold.folds(appended, showSyntheticUserMessages)) {
+      _durable = null;
+      _durableKeys = null;
+    }
     if (_traces case final traces?) _previousTraces = traces;
     _traces = null;
     // Only these appended events change the two projections. Snapshots,
@@ -292,7 +296,9 @@ class ChatTranscript {
     if (_drafts.isEmpty) return durable;
     // A draft shares its step's row key with the message it commits to; keys stay unique when a step
     // is already committed or has more than one live attempt (the latest keeps the key).
-    final used = {for (final item in durable) item.key};
+    // The durable set is reused across the 32ms streaming reads; it's invalidated exactly
+    // where _durable is, so this costs one pass per durable change, not per draft frame.
+    final used = _durableKeys ??= {for (final item in durable) item.key};
     final latest = {for (final draft in _drafts.values) draft.rowKey: draft};
     return [
       ...durable,
@@ -373,13 +379,17 @@ class ChatTranscript {
       case ApprovalRequestedEvent(:final request):
         _approvals[request.eventId] = request;
         _durable = null;
+        _durableKeys = null;
         return true;
       case UserQuestionRequestedEvent(:final request):
         _questions[request.eventId] = request;
         return true;
       case HostRequestCancelledEvent(:final eventId):
         final removed = _approvals.remove(eventId) != null || _questions.remove(eventId) != null;
-        if (removed) _durable = null;
+        if (removed) {
+          _durable = null;
+          _durableKeys = null;
+        }
         return removed;
       case SessionStatusEvent(:final running):
         _runningOverride = running;

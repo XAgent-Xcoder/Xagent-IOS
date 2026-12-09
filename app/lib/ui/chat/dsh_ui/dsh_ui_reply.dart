@@ -223,26 +223,60 @@ DshUiState dshUiStateFor({
   required bool running,
   List<String> pending = const [],
 }) {
-  final index = items.indexWhere((item) => item is AssistantChatItem && item.id == messageId);
-  if (index < 0) return DshUiState.expired;
-  var laterReply = false;
-  for (var i = index + 1; i < items.length; i++) {
-    final item = items[i];
-    if (item is UserChatItem) return _after(item.text);
-    if (item is AssistantChatItem && item.text.trim().isNotEmpty) {
-      laterReply = true;
-    }
-  }
-  if (pending.isNotEmpty) return _after(pending.first);
-  if (laterReply) return DshUiState.expired;
-  final message = items[index] as AssistantChatItem;
-  if (running || message.streaming) return DshUiState.running;
-  return DshUiState.live;
+  // Single-message convenience over the batched scan (one backward pass).
+  return dshUiStatesFor(items: items, messageIds: {messageId}, running: running, pending: pending)[messageId] ??
+      DshUiState.expired;
 }
 
 DshUiState _after(String userText) {
   final reply = parseDshUiReply(userText);
   return reply == null ? DshUiState.expired : DshUiState(DshUiInteraction.answered, reply: reply);
+}
+
+/// The states for every reply in [messageIds], in one backward pass instead of one
+/// per-messageId scan. `dshUiStateFor` is O(items) per reply, so building a row per
+/// visible reply is O(replies × items); this makes the whole set O(items). The state
+/// of a reply depends only on the nearest user item after it, whether a later
+/// non-empty assistant reply exists, the first pending text, and [running] — all of
+/// which are recoverable from the items list in a single reverse scan.
+Map<String, DshUiState> dshUiStatesFor({
+  required List<ChatItem> items,
+  required Set<String> messageIds,
+  required bool running,
+  List<String> pending = const [],
+}) {
+  final n = items.length;
+  if (n == 0) return const {};
+  final nextUser = List<int>.filled(n, -1);
+  final laterReply = List<bool>.filled(n, false);
+  var seenUser = -1;
+  var seenAssistant = false;
+  for (var i = n - 1; i >= 0; i--) {
+    nextUser[i] = seenUser;
+    laterReply[i] = seenAssistant;
+    final item = items[i];
+    if (item is UserChatItem) {
+      seenUser = i;
+    } else if (item is AssistantChatItem && item.text.trim().isNotEmpty) {
+      seenAssistant = true;
+    }
+  }
+  final out = <String, DshUiState>{};
+  for (var i = 0; i < n; i++) {
+    final item = items[i];
+    if (item is! AssistantChatItem || !messageIds.contains(item.id)) continue;
+    final userIndex = nextUser[i];
+    if (userIndex >= 0) {
+      out[item.id] = _after((items[userIndex] as UserChatItem).text);
+    } else if (pending.isNotEmpty) {
+      out[item.id] = _after(pending.first);
+    } else if (laterReply[i]) {
+      out[item.id] = DshUiState.expired;
+    } else {
+      out[item.id] = running || item.streaming ? DshUiState.running : DshUiState.live;
+    }
+  }
+  return out;
 }
 
 /// [reply] 答的是不是 [view]，答了什么。标题对不上（两边都有标题且不同），或者

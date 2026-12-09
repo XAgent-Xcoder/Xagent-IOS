@@ -262,6 +262,8 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   Map<String, int> _index = const {};
   Object? _rowsInputs;
   Set<String> _autoAnswered = const {};
+  /// dsh-ui 回复的交互状态,一次 O(items) 反向扫出来;见 dshUiStatesFor。
+  Map<String, DshUiState> _dshUiStates = const {};
 
   /// Row widgets as last built, by row key. A row whose [ChatRow] object, gap
   /// and motion are unchanged gets the same widget back, so Flutter skips it:
@@ -627,6 +629,13 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     }
     _settling.removeWhere((key) => !_index.containsKey(key));
     _autoAnswered = s.autoAnswered;
+    // 一次反向扫出每条 dsh-ui 回复的交互状态;_reply 直接查表,O(1)。只收含
+    // dsh-ui / { 的回复——_reply 对不含的已短路成 expired,不必为它们算状态。
+    // 纯 draft 流式帧(onlyDraftChanged)的 running/pending/后续 items 都不变,
+    // 每个 message id 算出的状态也一样,整段跳过。
+    if (!_rowCache.onlyDraftChanged) {
+      _dshUiStates = s.items.isEmpty ? const {} : _deriveDshUiStates(s);
+    }
     _markFresh(previousKeys, hadPending: hadPending, loading: s.loading);
 
     if (s.pending.length > _lastPendingCount) {
@@ -715,6 +724,27 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       }
     }
     return false;
+  }
+
+  /// The dsh-ui interaction states for the visible replies, in one backward
+  /// pass over the items. Only replies whose text carries a `dsh-ui` or `{`
+  /// marker are collected: `_reply` short-circuits everything else to `expired`,
+  /// so the map is only ever read for these, and an empty candidate set is
+  /// `const {}`.
+  Map<String, DshUiState> _deriveDshUiStates(ChatState s) {
+    final ids = <String>{};
+    for (final row in _rows) {
+      if (row is AssistantRow && (row.item.text.contains('dsh-ui') || row.item.text.contains('{'))) {
+        ids.add(row.item.id);
+      }
+    }
+    if (ids.isEmpty) return const {};
+    return dshUiStatesFor(
+      items: s.items,
+      messageIds: ids,
+      running: s.running,
+      pending: [for (final p in s.pending) p.text],
+    );
   }
 
   /// 这次派生里新出现的行,哪些要淡入上移。
@@ -1168,19 +1198,14 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     );
     // Always in a scope, so a reply that grows a visual block keeps its
     // State; only replies that carry one pay for working out whether it can
-    // still be answered.
-    final s = ref.read(chatProvider(widget.sessionId));
+    // still be answered. The map was built in _deriveRows with a single
+    // backward scan over the items, so this is an O(1) lookup.
     return DshUiScope(
       sessionId: widget.sessionId,
       messageId: item.id,
       state: !item.text.contains('dsh-ui') && !item.text.contains('{')
           ? DshUiState.expired
-          : dshUiStateFor(
-              items: s.items,
-              messageId: item.id,
-              running: s.running,
-              pending: [for (final p in s.pending) p.text],
-            ),
+          : _dshUiStates[item.id] ?? DshUiState.expired,
       onReply: chat.send,
       onAskResend: chat.send,
       child: message,

@@ -40,8 +40,10 @@ class RefreshRateService {
     if (_started) return;
     _started = true;
     // Widget tests have no platform side and must not leave timers behind; the mode is
-    // still sent so a test can assert the channel traffic.
-    if (!_testing) WidgetsBinding.instance.addPersistentFrameCallback(_onFrame);
+    // still sent so a test can assert the channel traffic. The per-frame activity ping
+    // is Android-only: iOS native answers `setFrameActive` with Not-Implemented, so
+    // registering on iOS would just churn a create/cancel Timer on every drawn frame.
+    if (!_testing && Platform.isAndroid) WidgetsBinding.instance.addPersistentFrameCallback(_onFrame);
     _sendMode();
   }
 

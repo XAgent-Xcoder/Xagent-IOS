@@ -424,6 +424,17 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
   void _poll(Duration _) {
     _polling = false;
     if (!mounted || !_active) return;
+    // No pet configured: drop the frame loop. It restarts through _schedulePoll
+    // when a pack loads or the registry changes, so the per-frame work here
+    // (findRenderObject, spot/avoid/covered walks, four notifier writes) stops
+    // dead on the common no-pet default instead of running every drawn frame.
+    if (_pack == null) {
+      if (widget.registry.leading.value != false) widget.registry.leading.value = false;
+      if (widget.registry.occupied.value != null) widget.registry.occupied.value = null;
+      ref.read(petLayerShownProvider.notifier).set(false);
+      ref.read(petHeadroomProvider.notifier).set(0);
+      return;
+    }
     final stage = context.findRenderObject();
     if (stage is! RenderBox || !stage.hasSize || !stage.attached) return;
     var spots = widget.registry.spots(stage);

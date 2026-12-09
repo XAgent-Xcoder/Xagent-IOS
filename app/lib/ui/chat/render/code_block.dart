@@ -251,10 +251,22 @@ TextSpan highlightCode(
 /// 最近高亮过的块(LRU)。
 final _chunkSpans = <(String, String, Brightness, TextStyle, AppAccent), TextSpan>{};
 
+/// Two caps, not one: the entry count bounds the number of spans, the source
+/// character budget bounds the total text they hold — a long session of big
+/// code blocks fills the count fast but can still blow memory if each is 8k
+/// chars, so the char total is the real limiter.
+const _kMaxChunks = 256;
+const _kMaxChunkChars = 2 * 1024 * 1024;
+int _chunkChars = 0;
+
 TextSpan _highlightChunk(String code, String language, Brightness brightness, TextStyle base, AppAccent accent) {
   final key = (code, language, brightness, base, accent);
   final cached = _chunkSpans.remove(key);
-  if (cached != null) return _chunkSpans[key] = cached;
+  if (cached != null) {
+    // A hit only repositions this entry to the most-recent end; the text it
+    // holds is already counted in _chunkChars, so no accounting here.
+    return _chunkSpans[key] = cached;
+  }
   var span = TextSpan(text: code, style: base);
   if (code.length <= _kHighlightMaxChars) {
     try {
@@ -265,7 +277,13 @@ TextSpan _highlightChunk(String code, String language, Brightness brightness, Te
     } catch (_) {}
   }
   _chunkSpans[key] = span;
-  if (_chunkSpans.length > 64) _chunkSpans.remove(_chunkSpans.keys.first);
+  _chunkChars += code.length;
+  // Evict from the oldest (first key): drop until both caps are satisfied.
+  while (_chunkSpans.length > _kMaxChunks || _chunkChars > _kMaxChunkChars) {
+    final (code, _, _, _, _) = _chunkSpans.keys.first;
+    _chunkChars -= code.length;
+    _chunkSpans.remove(_chunkSpans.keys.first);
+  }
   return span;
 }
 

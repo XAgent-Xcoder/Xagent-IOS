@@ -174,11 +174,11 @@ void main() {
     // We verify the replacement contract at the store level: writing a new
     // snapshot over the old one, then reading, yields only the new records.
     await cache.write('u1', 'mac', 's1', fresh);
-    final frame = await cache.read('u1', 'mac', 's1');
-    expect(frame, isNotNull);
-    final decoded = parseFollowFrame('s1', frame!) as SessionSnapshotEvent;
-    expect(decoded.cursor, 3);
-    expect(decoded.events.map((e) => e.seq), [1, 2, 3], reason: 'the new snapshot replaced the old');
+    final read = await cache.read('u1', 'mac', 's1');
+    expect(read, isNotNull);
+    // read returns the parsed snapshot, so the cursor and record seqs are right here.
+    expect(read!.cursor, 3);
+    expect(read.events.map((e) => e.seq), [1, 2, 3], reason: 'the new snapshot replaced the old');
   });
 
   test("logout clears the signed-out account's cached snapshots", () async {

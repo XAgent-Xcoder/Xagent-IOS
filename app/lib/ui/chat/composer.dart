@@ -169,6 +169,23 @@ const double _fontSize = 15.0;
 class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin {
   Duration? _lastEscape;
 
+  // Whether the field holds text, flipped only on the empty<->non-empty boundary so
+  // per-keystroke edits don't rebuild the buttons. Attachments are not tracked here:
+  // every attachment change goes through the chat screen's setState, which rebuilds
+  // this widget's builder in the same frame anyway. The TextField itself always
+  // listens to the controller for the cursor.
+  final ValueNotifier<bool> _hasText = ValueNotifier(false);
+
+  void _textEdited() {
+    final has = widget.controller.text.trim().isNotEmpty;
+    if (has != _hasText.value) _hasText.value = has;
+  }
+
+  void _syncHasText() {
+    final has = widget.controller.text.trim().isNotEmpty;
+    if (has != _hasText.value) _hasText.value = has;
+  }
+
   // One value for everything that moves when the composer opens: the corners, the text's
   // width, the height, the keys and the footer's fade. One motion, not several in step.
   late final AnimationController _openController = AnimationController(vsync: this, duration: AppMotion.collapse);
@@ -282,6 +299,12 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     super.initState();
     widget.voice?.onMessage = _voiceMessage;
     widget.focusNode?.addListener(_focusChanged);
+    // Send/mic/stop only flip when the text goes empty<->non-empty, not per keystroke.
+    // initState runs before the first frame, so a direct set is safe (no builder is
+    // listening yet); a controller change during a later build is not, hence the
+    // post-frame hop in didUpdateWidget.
+    _hasText.value = widget.controller.text.trim().isNotEmpty;
+    widget.controller.addListener(_textEdited);
   }
 
   @override
@@ -295,6 +318,19 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
         oldWidget.busy != widget.busy ||
         oldWidget.stopping != widget.stopping) {
       _lastEscape = null;
+    }
+    if (oldWidget.controller != widget.controller) {
+      // The listener and _hasText both follow the controller. didUpdateWidget
+      // runs during the parent's build, and _hasText is observed by the
+      // ListenableBuilder below this widget (a descendant), so setting it here
+      // would mark it dirty mid-build. Re-read the new controller after the
+      // frame; the current frame's button state is already correct because the
+      // builder computes `empty` straight from the controller and attachments.
+      oldWidget.controller.removeListener(_textEdited);
+      widget.controller.addListener(_textEdited);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncHasText();
+      });
     }
     _tray = widget.tray ?? _tray;
     if (oldWidget.focusNode != widget.focusNode) {
@@ -316,6 +352,8 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     widget.focusNode?.removeListener(_focusChanged);
+    widget.controller.removeListener(_textEdited);
+    _hasText.dispose();
     _openController.dispose();
     if (widget.voice?.onMessage == _voiceMessage) {
       widget.voice?.onMessage = null;
@@ -373,7 +411,11 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       child: _ComposerGlass(
         open: widget.footer == null ? null : _open,
         child: ListenableBuilder(
-          listenable: Listenable.merge([widget.controller, ?voice]),
+          // _hasText flips only on the empty<->non-empty boundary; the raw controller is
+          // deliberately not listened to here. The TextField inside self-updates its
+          // visible text and caret on every keystroke, so typing no longer rebuilds the
+          // send/mic/stop keys or the row around them.
+          listenable: Listenable.merge([_hasText, ?voice]),
           builder: (context, _) {
             final value = widget.controller.value;
             final phase = voice?.phase ?? VoicePhase.idle;
@@ -440,7 +482,11 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 canRequestFocus: false,
                 skipTraversal: true,
                 onKeyEvent: widget.onKeyEvent,
-                child: TextField(
+                // Isolate the editable paint from the glass's BackdropFilter saveLayer:
+                // per-keystroke markNeedsPaint no longer propagates up to the outer
+                // layers that would otherwise repaint.
+                child: RepaintBoundary(
+                  child: TextField(
                   controller: widget.controller,
                   focusNode: widget.focusNode,
                   contentInsertionConfiguration: switch (widget.onContentInserted) {
@@ -474,6 +520,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     disabledBorder: InputBorder.none,
                     contentPadding: EdgeInsets.symmetric(vertical: textPad),
                   ),
+                ),
                 ),
               ),
             );

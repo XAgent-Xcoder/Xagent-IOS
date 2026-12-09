@@ -36,9 +36,9 @@ final sessionSnapshotCacheProvider = FutureProvider<SessionSnapshotCache>((ref) 
   return SessionSnapshotCache(Directory('${base.path}/snapshot-cache'));
 });
 
-/// The session's last-authoritative snapshot wire frame, or null on a miss,
-/// a read that decodes to nothing, or a file truncated mid-write.
-typedef CachedSnapshot = Map<String, Object?>?;
+/// A read returns the snapshot already parsed and validated, or null on a
+/// miss, a read that decodes to nothing, or a file truncated mid-write.
+typedef CachedSnapshot = SessionSnapshotEvent?;
 
 class SessionSnapshotCache {
   SessionSnapshotCache(this.root, {this.maxSessions = 64, this.maxBytes = 2 * 1024 * 1024});
@@ -57,8 +57,9 @@ class SessionSnapshotCache {
     Map<String, Object?>? frame;
     try {
       if (await file.exists()) {
+        // Size guard against the file's byte length, not a re-encoded string copy.
+        if (await file.length() > maxBytes) return null;
         final text = await file.readAsString();
-        if (utf8.encode(text).length > maxBytes) return null;
         final decoded = jsonDecode(text);
         if (decoded is Map<String, Object?>) frame = decoded;
       }
@@ -70,7 +71,7 @@ class SessionSnapshotCache {
     // The frame must actually be a usable snapshot, not stale junk.
     final event = parseFollowFrame(session, frame);
     if (event is! SessionSnapshotEvent || event.header.id.isEmpty) return null;
-    return frame;
+    return event;
   }
 
   Future<void> write(String account, String host, String session, SessionSnapshotEvent snapshot) async {

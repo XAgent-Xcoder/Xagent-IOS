@@ -267,6 +267,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   void _saveDraft() => _draftStore.save(_draftKey, _input.text, _drafts);
 
+  // The palette panel content, fired only when it actually changes so plain
+  // keystrokes (typing outside a slash line, moving the caret) don't rebuild the
+  // AnimatedSwitcher. null = placeholder, true = @ picker open, PaletteContent = slash.
+  final _paletteContent = ValueNotifier<Object?>(null);
+  bool _paletteLive = false;
+  bool _paletteReadOnly = false;
+  List<SlashCommand> _paletteCommands = const [];
+
+  void _updatePalette() {
+    final mention = _paletteLive && _mentions.isOpen;
+    final content = _paletteLive && !mention && !_paletteReadOnly
+        ? PaletteContent.of(
+            _paletteCommands,
+            _input.text,
+            caret: _input.selection.isCollapsed ? _input.selection.extentOffset : -1,
+          )
+        : null;
+    final next = mention ? true : content;
+    if (_samePalette(_paletteContent.value, next)) return;
+    _paletteContent.value = next;
+  }
+
+  bool _samePalette(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is PaletteContent && b is PaletteContent) {
+      if (a is PaletteHint && b is PaletteHint) return a.command == b.command;
+      if (a is PaletteMatches && b is PaletteMatches) {
+        if (a.typed != b.typed || a.commands.length != b.commands.length) return false;
+        for (var i = 0; i < a.commands.length; i++) {
+          if (a.commands[i] != b.commands[i]) return false;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Attachments first: setting the text saves both.
   void _showDraft(ChatDraft? draft) {
     _drafts = draft?.attachments ?? const [];
@@ -339,6 +376,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     ref.read(owedSetupsProvider.notifier);
     _showDraft(ref.read(draftStoreProvider).drafts[_draftKey]);
     _input.addListener(_saveDraft);
+    _input.addListener(_updatePalette);
+    _mentions.addListener(_updatePalette);
     ref.listenManual(currentSessionProvider, (_, next) => _switchDraft(next));
     ref.listenManual(activeConnectionProvider.select((c) => c.value?.client), (_, _) {
       _dropPreparedPhoneSkill();
@@ -458,6 +497,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _syncWait = null;
     _composerToastWait?.cancel();
     _input.removeListener(_saveDraft);
+    _input.removeListener(_updatePalette);
+    _mentions.removeListener(_updatePalette);
+    _paletteContent.dispose();
     _mentions.dispose();
     _voice.removeListener(_reportVoice);
     _voice.dispose();
@@ -1734,6 +1776,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final readOnly =
         sessionId != null &&
         ref.watch(subagentParentProvider(sessionId).select((p) => p?.address.mode == SubagentMode.oneShot));
+    // Provider flips (connect / read-only / commands) reach the palette here. Keystrokes
+    // recompute it through the _input listener; this post-frame hook only fires the
+    // notifier when the computed panel actually changes.
+    _paletteLive = connected;
+    _paletteReadOnly = readOnly;
+    _paletteCommands = commands;
+    // The page may be gone by the time this fires; _input is disposed with the
+    // state, so a dead element would assert inside _updatePalette.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updatePalette();
+    });
     // A subagent conversation: 「‹ 上级对话」 takes the menu key's place, so
     // the 新对话 key would have nothing to mirror.
     final isChild = sessionId != null && ref.watch(subagentParentProvider(sessionId).select((p) => p != null));
@@ -1811,7 +1864,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 children: [
                   LayoutId(
                     id: _Slot.body,
-                    child: sessionId == null || idleBlank
+                    // The whole body is one layer; per-keystroke and scroll repaints
+                    // must not reach the veil or the composer's glass.
+                    child: RepaintBoundary(child: sessionId == null || idleBlank
                         ? Padding(
                             padding: EdgeInsets.only(top: headerHeight, bottom: _ChatLayout.overlap),
                             child: Align(
@@ -1884,6 +1939,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               ),
                             ),
                           ),
+                    ),
                   ),
                   // The page's own backdrop again under the composer area: content
                   // scrolled behind the composer and strip fades into it, so the
@@ -1892,7 +1948,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   // the list's 8dp bottom padding, so the last message is untouched.
                   LayoutId(
                     id: _Slot.veil,
-                    child: BackdropVeil(solidHeight: _veilHeight),
+                    // Isolated: the veil re-paints the page backdrop, so its
+                    // invalidate must not pull the chat list and composer into the
+                    // same layer.
+                    child: RepaintBoundary(child: BackdropVeil(solidHeight: _veilHeight)),
                   ),
                   LayoutId(
                     id: _Slot.header,
@@ -1974,18 +2033,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
                         child: ListenableBuilder(
-                          listenable: Listenable.merge([_input, _mentions]),
+                          // Fires only when the panel opens/closes/changes; the raw
+                          // controller is not listened to here, so plain typing and
+                          // caret moves don't rebuild this AnimatedSwitcher.
+                          listenable: Listenable.merge([_paletteContent, _mentions]),
                           builder: (context, _) {
-                            // The `@` word at the caret wins over a "/" line.
-                            final live = connected && !readOnly;
-                            final mention = live && _mentions.isOpen;
-                            final content = live && !mention
-                                ? PaletteContent.of(
-                                    commands,
-                                    _input.text,
-                                    caret: _input.selection.isCollapsed ? _input.selection.extentOffset : -1,
-                                  )
-                                : null;
+                            final panel = _paletteContent.value;
+                            final mention = panel == true;
+                            final content = panel is PaletteContent ? panel : null;
                             // The pet steps aside while a panel is up.
                             return PetCover(
                               active: mention || content != null,

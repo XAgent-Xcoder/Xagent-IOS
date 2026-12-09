@@ -182,7 +182,10 @@ class HeaderAgentsKey extends StatelessWidget {
             child: AnimatedOpacity(
               opacity: running ? 1 : 0,
               duration: AppMotion.of(context, AppMotion.quick),
-              child: const StatusDot(tone: StatusTone.busy, size: 7),
+              // AnimatedOpacity does not disable TickerMode, so a `busy` dot that is
+              // merely hidden would still pulse at 60fps. Drop to `idle` when not
+              // running: the dot is invisible either way, and the pulse ticker stops.
+              child: StatusDot(tone: running ? StatusTone.busy : StatusTone.idle, size: 7),
             ),
           ),
         ],
