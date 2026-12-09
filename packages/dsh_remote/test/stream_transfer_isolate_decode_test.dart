@@ -70,7 +70,11 @@ void main() {
     final client = await connect();
     await expectLater(
       client.mux.open('session/follow', const {}).items.drain<void>(),
-      throwsA(isA<DshRemoteException>()),
+      throwsA(
+        isA<DshRemoteException>()
+            .having((e) => e.code, 'code', 'INVALID_MESSAGE')
+            .having((e) => e.details.containsKey('retryable'), 'no retryable flag', false),
+      ),
     );
     expect(host.connections.values.every((c) => c.transfers.isEmpty), isTrue);
   });
