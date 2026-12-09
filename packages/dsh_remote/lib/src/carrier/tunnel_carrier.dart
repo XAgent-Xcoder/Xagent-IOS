@@ -682,7 +682,7 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
         }
         final remaining = totalBytes - index * remoteTransferChunkBytes;
         final expected = remaining < remoteTransferChunkBytes ? remaining : remoteTransferChunkBytes;
-        if (bytes.length != expected || base64Encode(bytes) != data) {
+        if (bytes.length != expected) {
           throw DshProtocolException('$endpoint: non-canonical remote transfer chunk');
         }
         out.add(bytes);
@@ -966,7 +966,7 @@ class _TunnelLink implements DshMuxLink {
         final decoded = base64Decode(text);
         final remaining = bytes - index * remoteTransferChunkBytes;
         final expected = remaining < remoteTransferChunkBytes ? remaining : remoteTransferChunkBytes;
-        if (decoded.length != expected || base64Encode(decoded) != text) {
+        if (decoded.length != expected) {
           throw const DshProtocolException('Invalid remote stream transfer chunk');
         }
         out.add(decoded);
