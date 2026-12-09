@@ -221,6 +221,8 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
     required RemoteSessionOpener open,
     this.callTimeout = const Duration(seconds: 65),
     this.streamControlTimeout = const Duration(seconds: 15),
+    this.chunkReadTimeout = const Duration(seconds: 20),
+    this.transferTotalTimeout = const Duration(seconds: 180),
     this.healthInterval = const Duration(seconds: 25),
     this.healthTimeout = const Duration(seconds: 10),
     DshTracer? tracer,
@@ -233,6 +235,15 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
   /// Unary deadline (the Host caps one call at 60 s).
   final Duration callTimeout;
   final Duration streamControlTimeout;
+
+  /// Deadline for one transferred stream chunk read. Each chunk gets a fresh
+  /// budget, so a large snapshot is not cut off mid-download by a shared
+  /// total-deadline countdown.
+  final Duration chunkReadTimeout;
+
+  /// Total budget for one transferred stream frame download, across all
+  /// chunks. A backstop against a transfer that never finishes.
+  final Duration transferTotalTimeout;
 
   /// `harness.transport.describe` health probe cadence and deadline. The
   /// periodic probe is skipped while the Host keeps sending: a busy channel is
@@ -918,7 +929,9 @@ class _TunnelLink implements DshMuxLink {
         'error': {
           'code': error is RemoteRpcException ? error.code : 'INVALID_MESSAGE',
           'message': 'Remote stream transfer failed: $error',
-          'details': const <String, Object?>{},
+          'details': error is RemoteRpcException
+              ? {'retryable': error.retryable}
+              : const <String, Object?>{},
         },
       });
     });
@@ -954,10 +967,11 @@ class _TunnelLink implements DshMuxLink {
       final out = BytesBuilder(copy: false);
       for (var index = 0; index < chunks!; index++) {
         if (_closed || !_streams.contains(streamId)) throw const DshClosedException('Stream cancelled');
-        final remainingTime = _carrier.callTimeout - watch.elapsed;
-        if (remainingTime <= Duration.zero) throw const DshProtocolException('Remote stream transfer timed out');
+        if (watch.elapsed > _carrier.transferTotalTimeout) {
+          throw const RemoteRpcException('RPC_TIMEOUT', 'Remote stream transfer exceeded total budget', retryable: true, isLocal: true);
+        }
         final chunk = asMapOrEmpty(
-          await _rpc.call('harness.remote.transfer.read', {'transferId': id, 'index': index}, timeout: remainingTime),
+          await _rpc.call('harness.remote.transfer.read', {'transferId': id, 'index': index}, timeout: _carrier.chunkReadTimeout),
         );
         final text = asString(chunk['data']);
         if (chunk['transferId'] != id || chunk['index'] != index || text == null) {
@@ -1066,7 +1080,9 @@ class _TunnelLink implements DshMuxLink {
               'error': {
                 'code': code,
                 'message': message,
-                'details': error is RemoteRpcException ? asMapOrEmpty(error.details) : const {},
+                'details': error is RemoteRpcException
+                    ? {...asMapOrEmpty(error.details), 'retryable': error.retryable}
+                    : const <String, Object?>{},
               },
             });
           },

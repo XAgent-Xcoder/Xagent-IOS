@@ -831,6 +831,11 @@ class FakeRemoteHost {
   bool describeUnsupported = false;
   bool stallDescribe = false;
 
+  /// Never answers a non-`$events` `harness.remote.stream.open`, so the
+  /// client's streamControlTimeout deadline is what ends the open — testing
+  /// the retryable open-timeout path without wall-clock waiting.
+  bool stallStreamOpen = false;
+
   final Map<String, FakeHostStream> eventStreams = {};
   int _clientIds = 0;
 
@@ -1112,6 +1117,7 @@ class FakeRemoteHost {
         respond(result);
       case 'harness.remote.stream.open':
         openedStreamParams.add(params);
+        if (stallStreamOpen && params['endpoint'] != r'$events') return;
         if (params.containsKey('transferFrames') && !capabilities.contains('harness.remote.stream.transfer.v1')) {
           return reject('INVALID_MESSAGE', 'Old Host rejects unknown stream fields.');
         }
