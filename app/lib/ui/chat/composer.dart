@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -38,6 +39,7 @@ class Composer extends StatefulWidget {
     super.key,
     this.footer,
     this.keyboardInset = 0,
+    this.scrolling,
     required this.controller,
     required this.connected,
     required this.running,
@@ -63,6 +65,11 @@ class Composer extends StatefulWidget {
     this.maxLines = 6,
     this.hardwareEnterSends = false,
   });
+
+  /// The chat list is scrolling (the screen owns the notifier). While true the
+  /// glass drops to an opaque fill, so a moving list does not re-sample the
+  /// backdrop at the display rate.
+  final ValueListenable<bool>? scrolling;
 
   final TextEditingController controller;
   final FocusNode? focusNode;
@@ -404,13 +411,14 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     final voice = widget.voice;
     voice?.ensureFresh();
 
-    // The chat page's pet stands on the composer's top edge (outside a pet
-    // stage this is a plain pass-through).
+    // While the keyboard is up, a reply is streaming, or the list is
+    // scrolling, drop the glass to an opaque fill (settled: 0): the cursor
+    // blink, keystrokes, stream frames and the moving list stop re-sampling
+    // the backdrop; at rest it is glass again.
     return PetPerch(
       kind: PerchKind.composer,
-      child: _ComposerGlass(
-        open: widget.footer == null ? null : _open,
-        child: ListenableBuilder(
+      child: _buildGlass(
+        ListenableBuilder(
           // _hasText flips only on the empty<->non-empty boundary; the raw controller is
           // deliberately not listened to here. The TextField inside self-updates its
           // visible text and caret on every keystroke, so typing no longer rebuilds the
@@ -628,14 +636,35 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       ),
     );
   }
+
+  /// The composer's glass. When [scrolling] is given, its `settled` follows
+  /// that notifier too, so a moving list — not just the keyboard or a stream —
+  /// drops the blur to an opaque fill. The already-built [child] is reused.
+  Widget _buildGlass(Widget child) {
+    final open = widget.footer == null ? null : _open;
+    Widget glass({double? settled}) => _ComposerGlass(open: open, settled: settled, child: child);
+    if (widget.scrolling case final scrolling?) {
+      return ValueListenableBuilder<bool>(
+        valueListenable: scrolling,
+        builder: (context, scrolling, _) => glass(
+          settled: widget.keyboardInset > 0 || widget.running || scrolling ? 0 : null,
+        ),
+      );
+    }
+    return glass(settled: widget.keyboardInset > 0 || widget.running ? 0 : null);
+  }
 }
 
 /// The composer's glass. With [open], its corners tighten as the composer opens, from
 /// the capsule into a rounded rectangle.
 class _ComposerGlass extends StatelessWidget {
-  const _ComposerGlass({required this.open, required this.child});
+  const _ComposerGlass({required this.open, this.settled, required this.child});
 
   final Animation<double>? open;
+  /// 0 while the keyboard is up (typing, the 120Hz cursor blink): the glass
+  /// falls back to an opaque fill and stops sampling the backdrop every frame.
+  /// null at rest: normal glass.
+  final double? settled;
   final Widget child;
 
   static const _opened = BorderRadius.all(Radius.circular(AppShape.lg));
@@ -643,12 +672,20 @@ class _ComposerGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final open = this.open;
-    if (open == null) return GlassSurface(tier: GlassTier.chrome, borderRadius: AppShape.radiusXl, child: child);
+    if (open == null) {
+      return GlassSurface(
+        tier: GlassTier.chrome,
+        borderRadius: AppShape.radiusXl,
+        settled: settled,
+        child: child,
+      );
+    }
     return AnimatedBuilder(
       animation: open,
       builder: (context, child) => GlassSurface(
         tier: GlassTier.chrome,
         borderRadius: BorderRadius.lerp(AppShape.radiusXl, _opened, open.value),
+        settled: settled,
         child: child,
       ),
       child: child,

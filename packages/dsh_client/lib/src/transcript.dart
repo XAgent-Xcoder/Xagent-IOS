@@ -184,6 +184,13 @@ class ChatTranscript {
   String? _title;
   int cursor = -1;
 
+  /// Monotonic version of the durable log: bumped whenever [_logChanged]
+  /// dirties [_durable] / [_traces] (a real log write, a snapshot, a resync,
+  /// a replacement) but **not** on a pure [AssistantChunkEvent] draft append.
+  /// Consumers that only ever replace the draft's tail row can skip their
+  /// full-list rescan when it is unchanged.
+  int durableVersion = 0;
+
   /// Older history exists before [oldestSeq]; load it with `history()`.
   bool hasMoreHistory = false;
   DshConnectionState? connectionState;
@@ -285,6 +292,7 @@ class ChatTranscript {
     }
     if (_traces case final traces?) _previousTraces = traces;
     _traces = null;
+    durableVersion++;
     // Only these appended events change the two projections. Snapshots,
     // history and replacements still invalidate both through appended == null.
     if (appended == null || appended is TodoWriteEvent || appended is TurnStartedEvent) _todos = null;

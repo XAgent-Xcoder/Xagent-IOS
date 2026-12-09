@@ -57,10 +57,16 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.onTitleTap,
     this.onNewChat,
     this.scrolledUnder,
+    this.settled,
   });
 
   final String title;
   final HeaderStatus status;
+
+  /// 0 while the list is scrolling or a reply is streaming: the three chrome
+  /// glasses fall back to an opaque fill and stop re-sampling the backdrop at
+  /// the display rate. null at rest: normal glass.
+  final double? settled;
 
   /// What follows the status under the title (a phone: the workspace). Shortens first.
   final String? detail;
@@ -174,6 +180,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                               tier: GlassTier.chrome,
                               circle: true,
                               grouped: true,
+                              settled: widget.settled,
                               onTap: widget.onOpenDrawer,
                               child: Tooltip(
                                 message: chrome?.menuTooltip ?? l10n.chatChats,
@@ -189,6 +196,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                       tier: GlassTier.chrome,
                       stadium: true,
                       grouped: true,
+                      settled: widget.settled,
                       onTap: widget.onTitleTap,
                       // At least the 44 of the round key and the model
                       // chip beside it; 16 on the left, and on the right 16
@@ -283,6 +291,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                     tier: GlassTier.chrome,
                                     circle: true,
                                     grouped: true,
+                                    settled: widget.settled,
                                     onTap: widget.onNewChat,
                                     child: Tooltip(
                                       message: l10n.commonNewChat,

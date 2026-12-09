@@ -92,7 +92,7 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
   /// Bytes the draft this arrival lands in already holds; share loading checks
   /// the message's whole budget before buffering anything.
   int get _heldDraftBytes {
-    final draft = ref.read(draftStoreProvider).drafts[ref.read(currentSessionProvider) ?? 'new'];
+    final draft = ref.read(draftStoreProvider.notifier).currentDraft(ref.read(currentSessionProvider) ?? 'new');
     return totalAttachmentBytes(draft?.attachments ?? const []);
   }
 
@@ -104,7 +104,7 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
         if (voice) await _untilResumed();
         if (mounted) await _compose(ComposeRequest(text: text, voice: voice));
       case ScreenshotEntry(:final path):
-        final draft = ref.read(draftStoreProvider).drafts['new'];
+        final draft = ref.read(draftStoreProvider.notifier).currentDraft('new');
         // Reuse share intake's validation and cache cleanup; unlike an opened
         // file, this copy belongs only to this pending attachment.
         final request = await ComposeRequest.fromShare(

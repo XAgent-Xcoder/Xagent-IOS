@@ -201,7 +201,7 @@ class _Guard {
 
   Future<void> settle(WidgetTester tester) async {
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump(ChatController.publishAfter);
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -349,7 +349,7 @@ void main() {
     expect(media, isEmpty, reason: 'media comes with a result, a log event');
     // The log still moves them.
     g.log('permission/preset', {'preset': 'danger-full-access'});
-    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump(ChatController.publishAfter);
     expect(modes.map((m) => m.preset), ['danger-full-access']);
     expect(media, hasLength(1));
     g.dispose();

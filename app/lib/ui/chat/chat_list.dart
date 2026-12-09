@@ -89,6 +89,7 @@ class ChatList extends ConsumerStatefulWidget {
     required this.sessionId,
     required this.topInset,
     this.scrolledUnder,
+    this.scrolling,
     required this.bottomInset,
     this.onWithdraw,
     this.onSendNow,
@@ -112,6 +113,12 @@ class ChatList extends ConsumerStatefulWidget {
   /// Set to how far content has scrolled under the top bar (0..1); the header
   /// fades in its backdrop by it.
   final ValueNotifier<double>? scrolledUnder;
+
+  /// Set true while the list is scrolling, false 150 ms after it stops: the
+  /// screen uses it to drop the header and composer glass to an opaque fill
+  /// ([GlassSurface.settled = 0]) so a moving long list does not re-sample the
+  /// backdrop at the display rate.
+  final ValueNotifier<bool>? scrolling;
 
   /// "撤回" on a queued message; the screen puts it back into the composer.
   final ValueChanged<PendingPrompt>? onWithdraw;
@@ -227,6 +234,15 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     if (_glide.isActive) _glide.stop();
   }
 
+  /// The follow-to-bottom glide converges with `exp(-step/_glideSeconds)`,
+  /// where [step] is the *real* elapsed time since the previous jump. The
+  /// ticker fires at the display rate (120 Hz), but the jump is throttled to
+  /// ~30 fps by [_glideDue], so [step] must be the accumulated interval that
+  /// was just rendered — not a single 1/120 s tick. Using the tick would make
+  /// the glide converge a quarter as fast on high-refresh displays.
+  Duration _glideDue = Duration.zero;
+  static const _glideMinStep = Duration(milliseconds: 33);
+
   void _onGlide(Duration elapsed) {
     if (!mounted || !_scroll.hasClients || !_pinned || _held) return _stopGlide();
     if (_userHasList) {
@@ -241,13 +257,20 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       if (gap != 0) p.jumpTo(p.maxScrollExtent);
       return _stopGlide();
     }
-    p.jumpTo(p.pixels + gap * (1 - math.exp(-seconds / _glideSeconds)));
+    // Throttle the jump to roughly 30 fps, but converge over the full time that
+    // actually elapsed (the accumulated _glideDue), not just this tick.
+    _glideDue += Duration(milliseconds: (seconds * 1000).round());
+    if (_glideDue < _glideMinStep) return;
+    final stepSeconds = _glideDue.inMicroseconds / Duration.microsecondsPerSecond;
+    _glideDue = Duration.zero;
+    p.jumpTo(p.pixels + gap * (1 - math.exp(-stepSeconds / _glideSeconds)));
   }
 
   /// 回到底部按钮 / 新内容角标。用 notifier 而不是 setState:
   /// 显隐翻转不该重建整个列表。
   final _showJump = ValueNotifier<bool>(false);
   final _hasNew = ValueNotifier<bool>(false);
+  Timer? _scrollSettle;
 
   /// before 段最后一行的主键;null = before 段为空。首次加载完成时确定。
   String? _splitKey;
@@ -337,6 +360,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _scroll.dispose();
     _showJump.dispose();
     _hasNew.dispose();
+    _scrollSettle?.cancel();
     super.dispose();
   }
 
@@ -504,6 +528,17 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
 
   void _applyScroll(ScrollNotification n, ScrollMetrics metrics) {
     _reportScrolledUnder(metrics);
+    if (n is ScrollStartNotification) {
+      _scrollSettle?.cancel();
+      if (widget.scrolling case final scrolling?) scrolling.value = true;
+    } else if (n is ScrollEndNotification) {
+      // The glass stays solid for a beat after the list stops so the settle
+      // motion is not a burst of re-sampling.
+      _scrollSettle?.cancel();
+      _scrollSettle = Timer(const Duration(milliseconds: 150), () {
+        if (widget.scrolling case final scrolling?) scrolling.value = false;
+      });
+    }
     if (n is UserScrollNotification) _held = false;
     if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
       // 手指往下拖 = 往回看:立刻停止跟随,别和用户抢。
@@ -589,6 +624,28 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     final previousKeys = _index;
     final previousSplit = _split;
     final previousOldest = _oldestRowSeq;
+    _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts);
+    _index = _rowCache.index;
+    // 纯 draft 流式帧:durable 项逐位 identical,draft 只在尾部。oldest seq、
+    // hadPending、prepended 都不会变(只可能往尾部长,不可能prepend),整段
+    // O(N) 扫描跳过。draftSays 是 O(1) 尾部窥探,仍要算:第一次出现正文
+    // 草稿时它从 false 翻 true,那一刻必须清掉已缓存的行 widget。
+    // 跟底与"有新消息"角标的状态机在两种分支里都要走完:贴底时继续跟随,
+    // 不贴底且还在跑时打角标提示有新内容——不能因为跳过 O(N) 就漏掉它。
+    if (_rowCache.onlyDraftChanged) {
+      final draftSays = _draftHasWords(s.items);
+      if (draftSays != _draftSays) _built.clear();
+      _draftSays = draftSays;
+      _autoAnswered = s.autoAnswered;
+      _lastPendingCount = s.pending.length;
+      if (_pinned) {
+        _follow();
+      } else if (s.running) {
+        _afterFrame(() => _hasNew.value = true);
+      }
+      return;
+    }
+    final hadPending = _rows.any((r) => r is PendingRow);
     _oldestRowSeq = s.items
         .map(
           (item) => switch (item) {
@@ -607,9 +664,6 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     final oldestTurn = s.turns.firstOrNull?.startSeq;
     if (oldestTurn != null) _oldestRowSeq = math.min(_oldestRowSeq ?? oldestTurn, oldestTurn);
     final prepended = previousOldest != null && _oldestRowSeq != null && _oldestRowSeq! < previousOldest;
-    final hadPending = _rows.any((r) => r is PendingRow);
-    _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts);
-    _index = _rowCache.index;
     // Only a draft streaming on keeps the other rows' widgets: anything else
     // may change what a row shows beyond its own item (running, pending,
     // later items, controller lookups).
@@ -949,6 +1003,10 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
                       scrollBehavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
                       center: _centerKey,
                       anchor: anchor,
+                      // Keep a full screen of rows alive past the viewport; the
+                      // default 250px was destroying and rebuilding a row on
+                      // every small up/down scroll before the 800px page load.
+                      cacheExtent: 800,
                       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                       slivers: [
                         SliverToBoxAdapter(child: SizedBox(height: widget.topInset + AppSpace.sm)),

@@ -294,6 +294,7 @@ class ChatState {
     this.todos,
     this.goal,
     this.clockSkew = Duration.zero,
+    this.durableVersion = 0,
   });
 
   final List<ChatItem> items;
@@ -363,6 +364,11 @@ class ChatState {
   /// on-device engine). Live timers subtract it from `DateTime.now()`.
   final Duration clockSkew;
 
+  /// The durable log's monotonic version, carried from the transcript: bumped
+  /// only when the durable items/turns change, not on a streaming draft's tail
+  /// append, so a rows cache can skip its full rescan when it is unchanged.
+  final int durableVersion;
+
   /// The running turn's trace; null when idle.
   TurnTrace? get runningTurn {
     final last = turns.isEmpty ? null : turns.last;
@@ -422,12 +428,19 @@ class ChatState {
     todos: todos,
     goal: goal,
     clockSkew: clockSkew,
+    durableVersion: durableVersion,
   );
 }
 
 /// Folds `DshClient.watch(sessionId)` into [ChatState] through [ChatTranscript].
 class ChatController extends Notifier<ChatState> {
   final _interactions = <Object, bool Function()>{};
+
+  /// How long after the first streaming update the controller coalesces to one
+  /// publish. 64 ms is ~15.6 Hz, slow enough to halve the rebuild/Markdown
+  /// cost of a 120 Hz stream without feeling choppier than a human reads.
+  /// Tests reference this so the window changing never silently breaks them.
+  static const publishAfter = Duration(milliseconds: 64);
 
   /// Only conversation screens own interaction leases. Acquiring or regaining
   /// one never replaces the data follow or retires a first message's wait.
@@ -798,6 +811,7 @@ class ChatController extends Notifier<ChatState> {
     autoApprove: _autoApprove,
     autoAnswered: _autoAnswered,
     clockSkew: _skew ?? Duration.zero,
+    durableVersion: _transcript.durableVersion,
   );
 
   void _markSyncing({SessionFollowEpoch? epoch, bool building = false}) {
@@ -1258,10 +1272,13 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  /// Coalesces streaming updates to roughly one rebuild per frame.
+  /// Coalesces streaming updates to roughly one publish per 64 ms: on a
+  /// 120 Hz display the 32 ms window was republishing — and the rows, the
+  /// Markdown and the follow-to-bottom glide were re-running — at double the
+  /// rate a human can read.
   void _schedule() {
     _dirty = true;
-    _flush ??= Timer(const Duration(milliseconds: 32), () {
+    _flush ??= Timer(const Duration(milliseconds: 64), () {
       _flush = null;
       if (_dirty) _publish();
     });
@@ -1317,6 +1334,7 @@ class ChatController extends Notifier<ChatState> {
       todos: _transcript.todos,
       goal: _transcript.goal,
       clockSkew: _skew ?? Duration.zero,
+      durableVersion: _transcript.durableVersion,
     );
   }
 

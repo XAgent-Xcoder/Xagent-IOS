@@ -28,16 +28,20 @@ class ChatRowsCache {
     final previous = _state;
     _onlyDraftChanged = false;
     List<ChatRow>? reused;
+    // A streaming draft append does not touch the durable log: durableVersion
+    // is flat for the whole turn, so it replaces the two O(N) listEquals over
+    // the big lists (items, turns). The draft boundary is then located by the
+    // cheap from-0 identical scan in _reuseTail and only that tail is replaced.
     if (previous != null &&
         foldTurns == _foldTurns &&
-        listEquals(artifacts, _artifacts) &&
+        identical(artifacts, _artifacts) &&
+        state.durableVersion == previous.durableVersion &&
         state.running == previous.running &&
         listEquals(state.approvals, previous.approvals) &&
         listEquals(state.questions, previous.questions) &&
         listEquals(state.pending, previous.pending) &&
         setEquals(state.autoAnswered, previous.autoAnswered) &&
-        listEquals(state.commands, previous.commands) &&
-        listEquals(state.turns, previous.turns)) {
+        listEquals(state.commands, previous.commands)) {
       reused = _reuseTail(previous.items, state.items, running: state.running);
     }
     _state = state;

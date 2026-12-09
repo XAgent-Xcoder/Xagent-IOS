@@ -196,6 +196,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// How far the list has scrolled under the header (0..1), for its fade.
   final _scrolledUnder = ValueNotifier<double>(0);
 
+  /// True while the list is scrolling, false 150 ms after it stops. Drives the
+  /// header and composer glass to an opaque fill so a moving list does not
+  /// re-sample the backdrop at the display rate. ChatList writes it.
+  final _listScrolling = ValueNotifier<bool>(false);
+
   /// Picked in the ＋ menu, not sent yet.
   List<DraftAttachment> _drafts = const [];
 
@@ -277,7 +282,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   void _updatePalette() {
     final mention = _paletteLive && _mentions.isOpen;
-    final content = _paletteLive && !mention && !_paletteReadOnly
+    // O(1) shortcut: if the mention picker isn't open and the text has no
+    // "/", PaletteContent.of would always return null (slash input is
+    // required). Skipping it avoids string slicing on every keystroke.
+    final content = _paletteLive && !mention && !_paletteReadOnly && _input.text.contains('/')
         ? PaletteContent.of(
             _paletteCommands,
             _input.text,
@@ -330,7 +338,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _draftKey = key;
     _spoken = null;
     _editing = false;
-    setState(() => _showDraft(ref.read(draftStoreProvider).drafts[key]));
+    setState(() => _showDraft(ref.read(draftStoreProvider.notifier).currentDraft(key)));
   }
 
   /// 没有会话时的错误(建会话失败),会话内的错误走 ChatState.error。
@@ -374,7 +382,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _draftStore = ref.read(draftStoreProvider.notifier);
     // Start reading what earlier sessions still owe before the first send.
     ref.read(owedSetupsProvider.notifier);
-    _showDraft(ref.read(draftStoreProvider).drafts[_draftKey]);
+    _showDraft(ref.read(draftStoreProvider.notifier).currentDraft(_draftKey));
     _input.addListener(_saveDraft);
     _input.addListener(_updatePalette);
     _mentions.addListener(_updatePalette);
@@ -392,7 +400,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // Saved drafts arrive a moment after launch.
     ref.listenManual(draftStoreProvider.select((s) => s.loaded), (_, loaded) {
       if (loaded && _input.text.isEmpty) {
-        setState(() => _showDraft(ref.read(draftStoreProvider).drafts[_draftKey]));
+        setState(() => _showDraft(ref.read(draftStoreProvider.notifier).currentDraft(_draftKey)));
       }
     });
     // Opening the chat counts as "open" for the balance (throttled to 1/min).
@@ -509,6 +517,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _input.dispose();
     _focus.dispose();
     _scrolledUnder.dispose();
+    _listScrolling.dispose();
     _veilHeight.dispose();
     super.dispose();
   }
@@ -803,7 +812,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
     if (_draftKey != sessionId) {
       // Moved on to another conversation: back into its own draft.
-      if (ref.read(draftStoreProvider).drafts[sessionId] == null) {
+      if (ref.read(draftStoreProvider.notifier).currentDraft(sessionId) == null) {
         _draftStore.save(sessionId, text, attachments);
       }
       return;
@@ -1007,7 +1016,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (_draftKey != sessionId) {
       // The queue removal succeeded, but its text still belongs to that chat.
       // Preserve an existing draft as a whole, including its quote.
-      if (ref.read(draftStoreProvider).drafts[sessionId] == null) {
+      if (ref.read(draftStoreProvider.notifier).currentDraft(sessionId) == null) {
         _giveBackLost(sessionId, [prompt]);
       }
       return;
@@ -1928,6 +1937,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                   topInset: headerHeight,
                                   bottomInset: _ChatLayout.overlap,
                                   scrolledUnder: _scrolledUnder,
+                                  scrolling: _listScrolling,
                                   onWithdraw: _withdraw,
                                   onSendNow: _sendNow,
                                   onEditPrompt: _compose,
@@ -1957,48 +1967,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     id: _Slot.header,
                     child: _HeaderAside(
                       aside: typing,
-                      child: ChatHeader(
-                        scrolledUnder: sessionId == null ? null : _scrolledUnder,
-                        title: title,
-                        status: status,
-                        detail: !narrow || isChild
-                            ? null
-                            : folderLabel(
-                                ref.watch(
-                                  sessionsProvider.select(
-                                    (s) => s.value?.where((session) => session.sessionId == sessionId).firstOrNull?.cwd,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _listScrolling,
+                        builder: (context, scrolling, child) => ChatHeader(
+                          settled: scrolling ? 0 : null,
+                          scrolledUnder: sessionId == null ? null : _scrolledUnder,
+                          title: title,
+                          status: status,
+                          detail: !narrow || isChild
+                              ? null
+                              : folderLabel(
+                                  ref.watch(
+                                    sessionsProvider.select(
+                                      (s) => s.value?.where((session) => session.sessionId == sessionId).firstOrNull?.cwd,
+                                    ),
                                   ),
                                 ),
-                              ),
-                        onOpenDrawer: widget.onOpenDrawer,
-                        onNewChat: sessionId == null || isChild
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                unawaited(
-                                  showNewAgentSession(
-                                    context,
-                                    ref,
-                                    () => ref.read(currentSessionProvider.notifier).select(null),
-                                    () {},
-                                  ),
-                                );
-                              },
-                        // The title pill opens the whole session's details (on a
-                        // wide window it folds and unfolds the panel beside us).
-                        onTitleTap: sessionId == null
-                            ? null
-                            : () => SessionDetailPage.open(context, sessionId, toggle: true),
-                        // A phone's conversation has no room for it beside its title: the
-                        // model is shown and picked at the composer's foot while typing.
-                        // A new chat's title is only 「新对话」, so the model takes the
-                        // header's right like on a wide window — picked before typing,
-                        // once there is an engine to send to.
-                        trailing: draftSession != null && managedSessionId == null
-                            ? draftSession.hasError
-                                  ? IconButton(
-                                      tooltip: ref.watch(draftWorkspaceIdProvider) == null
-                                          ? l10n.managedChooseWorkspace
+                          onOpenDrawer: widget.onOpenDrawer,
+                          onNewChat: sessionId == null || isChild
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  unawaited(
+                                    showNewAgentSession(
+                                      context,
+                                      ref,
+                                      () => ref.read(currentSessionProvider.notifier).select(null),
+                                      () {},
+                                    ),
+                                  );
+                                },
+                          // The title pill opens the whole session's details (on a
+                          // wide window it folds and unfolds the panel beside us).
+                          onTitleTap: sessionId == null
+                              ? null
+                              : () => SessionDetailPage.open(context, sessionId, toggle: true),
+                          // A phone's conversation has no room for it beside its title: the
+                          // model is shown and picked at the composer's foot while typing.
+                          // A new chat's title is only 「新对话」, so the model takes the
+                          // header's right like on a wide window — picked before typing,
+                          // once there is an engine to send to.
+                          trailing: draftSession != null && managedSessionId == null
+                              ? draftSession.hasError
+                                    ? IconButton(
+                                        tooltip: ref.watch(draftWorkspaceIdProvider) == null
+                                            ? l10n.managedChooseWorkspace
                                           : l10n.managedCreateFailed,
                                       icon: Icon(
                                         ref.watch(draftWorkspaceIdProvider) == null
@@ -2024,6 +2037,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 onSelected: _modelTarget(),
                                 grouped: true,
                               ),
+                        ),
                       ),
                     ),
                   ),
@@ -2301,6 +2315,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                     hasAttachments: _drafts.isNotEmpty,
                                     leading: canAttach ? AttachButton(onPressed: connected ? _attach : null) : null,
                                     keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                                    scrolling: _listScrolling,
                                     footer: canSelectModel && _composerOpens(context) && !isChild
                                         ? ComposerModelPill(
                                             managedSessionId: managedSessionId,

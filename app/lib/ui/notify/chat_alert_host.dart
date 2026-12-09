@@ -266,6 +266,10 @@ class AlertBanner extends StatelessWidget {
       AlertKind.approval => (AppIcons.approval, colors.warningContainer, colors.onWarningContainer),
       AlertKind.question => (AppIcons.question, colors.infoContainer, colors.onInfoContainer),
     };
+    // The glass drops to an opaque fill while the banner slides in (see
+    // AlertBannerLayer's settle) so the saveLayer isn't re-sampled per frame;
+    // the RepaintBoundary sits inside the Semantics so the banner keeps the
+    // label/tap/dismiss node screen readers and tests read off it.
     return Semantics(
       container: true,
       liveRegion: true,
@@ -274,14 +278,15 @@ class AlertBanner extends StatelessWidget {
       onDismiss: onDismiss,
       label: '${alert.title}，${alert.text}${hostName == null ? '' : '，$hostName'}',
       excludeSemantics: true,
-      child: GlassSurface(
-        tier: GlassTier.chrome,
-        borderRadius: AppShape.radiusLg,
-        onTap: onTap,
-        child: Padding(
-          // 12 all round: the icon disc sits as far from the top and left
-          // edges as the text does from the right and bottom.
-          padding: const EdgeInsets.all(12),
+      child: RepaintBoundary(
+        child: GlassSurface(
+          tier: GlassTier.chrome,
+          borderRadius: AppShape.radiusLg,
+          onTap: onTap,
+          child: Padding(
+            // 12 all round: the icon disc sits as far from the top and left
+            // edges as the text does from the right and bottom.
+            padding: const EdgeInsets.all(12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -328,6 +333,7 @@ class AlertBanner extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -73,6 +73,12 @@ class WhaleTailState extends State<WhaleTail> with SingleTickerProviderStateMixi
 
   Duration _last = Duration.zero;
 
+  /// The ticker still fires at the display rate (the angle stays smooth) but
+  /// the repaint only happens once this accumulator crosses the repaint
+  /// interval, so a 120Hz display draws four times less often.
+  static const _repaintInterval = 1.0 / 30.0;
+  double _repaintDue = 0;
+
   static double rateOf(int level) => switch (level) {
     <= 0 => 0.3,
     1 => 0.5,
@@ -130,7 +136,14 @@ class WhaleTailState extends State<WhaleTail> with SingleTickerProviderStateMixi
     final target = rateOf(widget.level);
     _rate += (target - _rate) * (1 - math.exp(-dt / _ease));
     _angle = (_angle + (2 * math.pi / turnSeconds) * dt * _rate) % (2 * math.pi);
-    _repaint.value++;
+    // The angle integrates at the display rate, so the spin stays smooth; the
+    // paint only fires when the accumulated time crosses the repaint interval,
+    // which on a 120Hz display is every 4 ticks instead of every tick.
+    _repaintDue += dt;
+    if (_repaintDue >= _repaintInterval) {
+      _repaintDue = 0;
+      _repaint.value++;
+    }
   }
 
   @override

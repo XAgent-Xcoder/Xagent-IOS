@@ -578,9 +578,45 @@ class _MarkdownBodyState extends State<MarkdownBody> {
   // can rebuild its parent without rescanning the unchanged Markdown.
   late String _source = _prepare();
 
+  // Finished messages scroll out and back in: this State is torn down and
+  // rebuilt, and `_prepare` would re-run four full-text passes (fence repair,
+  // math normalisation, table blanks, bold headers) on every remount. A
+  // process-level LRU keyed by the final text (a finished message never
+  // changes) makes the remount a hit. Streaming text changes every frame, so
+  // it would miss every time and is left to the per-Body cache above.
+  static final _preparedCache = <(String, bool), String>{};
+  static int _preparedChars = 0;
+  static const _preparedMax = 256;
+  static const _preparedBudget = 4 * 1024 * 1024;
+
   String _prepare() {
     if (widget.reveal) {
       return MarkdownBody._prepareRevealed(widget.text, repairBareViews: widget.repairBareViews);
+    }
+    if (!widget.streaming) {
+      // repairBareViews flips the output for the same text (assistant vs
+      // non-assistant), so it belongs in the cache key too.
+      final key = (widget.text, widget.repairBareViews);
+      final hit = _preparedCache.remove(key);
+      if (hit != null) {
+        // A hit only repositions the entry to the most-recent end; its text
+        // length is still counted in _preparedChars.
+        _preparedCache[key] = hit;
+        return hit;
+      }
+      final prepared = MarkdownBody._prepareSource(
+        widget.text,
+        streaming: false,
+        repairBareViews: widget.repairBareViews,
+      );
+      _preparedCache[key] = prepared;
+      _preparedChars += widget.text.length;
+      while (_preparedCache.length > _preparedMax || _preparedChars > _preparedBudget) {
+        final (oldestText, _) = _preparedCache.keys.first;
+        _preparedChars -= oldestText.length;
+        _preparedCache.remove(_preparedCache.keys.first);
+      }
+      return prepared;
     }
     _repair = widget.streaming ? (_repair ?? StreamingMarkdownRepair()) : null;
     return MarkdownBody._prepareSource(
