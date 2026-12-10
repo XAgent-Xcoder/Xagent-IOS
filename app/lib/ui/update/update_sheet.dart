@@ -187,7 +187,7 @@ class IosUpdateSheet extends ConsumerWidget {
               else
                 Text(
                   l10n.updateNoReleaseNotes,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: colors.textSecondary),
+                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               const SizedBox(height: 20),
               FilledButton(
