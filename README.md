@@ -50,7 +50,6 @@ Live Activity 可在锁屏和支持灵动岛的 iPhone 上显示运行中、待�
 
 <p align="center">
   <a href="docs/assets/readme/live-activity-island-compact.jpg"><img src="docs/assets/readme/live-activity-island-compact.jpg" width="30%" alt="主屏幕上的紧凑灵动岛显示 Xagent 待回答"></a>
-  <a href="docs/assets/readme/live-activity-island-expanded.jpg"><img src="docs/assets/readme/live-activity-island-expanded.jpg" width="30%" alt="长按展开的灵动岛显示 Xagent 待回答"></a>
   <a href="docs/assets/readme/live-activity-lock-screen.jpg"><img src="docs/assets/readme/live-activity-lock-screen.jpg" width="30%" alt="锁屏上的 Xagent 实时活动卡片显示待回答"></a>
 </p>
 
