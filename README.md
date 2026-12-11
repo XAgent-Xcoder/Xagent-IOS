@@ -20,12 +20,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/assets/readme/session.jpg"><img src="docs/assets/readme/session.jpg" width="30%" alt="继续电脑上的 Codex 会话"></a>
-  <a href="docs/assets/readme/agents.jpg"><img src="docs/assets/readme/agents.jpg" width="30%" alt="选择 DSH、Codex 或 Claude Code"></a>
-  <a href="docs/assets/readme/diff.jpg"><img src="docs/assets/readme/diff.jpg" width="30%" alt="逐行查看 Agent 的代码改动"></a>
+  <a href="docs/assets/readme/ios-session-and-agents.png"><img src="docs/assets/readme/ios-session-and-agents.png" width="100%" alt="在 iPhone 上继续桌面会话、选择 DSH、Codex 或 Claude Code，并审查代码差异"></a>
 </p>
-
-<p align="center"><sub>继续电脑会话 · 选择 Agent · 查看代码差异</sub></p>
 
 ## 从发起任务到检查结果
 
@@ -49,23 +45,18 @@
 Live Activity 可在锁屏和支持灵动岛的 iPhone 上显示运行中、待审批、待回答等任务状态。活动创建后，后台状态更新通过 APNs 投递。
 
 <p align="center">
-  <a href="docs/assets/readme/live-activity-island-compact.jpg"><img src="docs/assets/readme/live-activity-island-compact.jpg" width="30%" alt="主屏幕上的紧凑灵动岛显示 Xagent 待回答"></a>
-  <a href="docs/assets/readme/live-activity-lock-screen.jpg"><img src="docs/assets/readme/live-activity-lock-screen.jpg" width="30%" alt="锁屏上的 Xagent 实时活动卡片显示待回答"></a>
+  <a href="docs/assets/readme/ios-live-activity.jpg"><img src="docs/assets/readme/ios-live-activity.jpg" width="100%" alt="iPhone 灵动岛和锁屏显示任务运行中、待审批、已完成和已停止等状态"></a>
 </p>
 
-<p align="center"><sub>同一条任务的「待回答」状态 · 紧凑灵动岛 / 展开灵动岛 / 锁屏实时活动 · iPhone 17 Pro 模拟器实拍</sub></p>
+<p align="center"><sub>灵动岛与锁屏实时活动界面示意</sub></p>
 
 ### 回到会话处理审批和检查交付
 
 在对话里点执行状态，展开本轮工具调用和耗时。Agent 请求权限时，可以先查看待执行的操作，再决定是否允许。任务结束后，打开改动的文件列表检查代码差异，或预览 Agent 交付的 Markdown、图片等文件。可用操作取决于主机提供的能力。
 
 <p align="center">
-  <a href="docs/assets/readme/trajectory.jpg"><img src="docs/assets/readme/trajectory.jpg" width="30%" alt="在对话内展开本轮执行轨迹"></a>
-  <a href="docs/assets/readme/approval.jpg"><img src="docs/assets/readme/approval.jpg" width="30%" alt="在对话内查看待执行的操作并处理审批"></a>
-  <a href="docs/assets/readme/delivery.jpg"><img src="docs/assets/readme/delivery.jpg" width="30%" alt="在手机上打开 Agent 交付的 Markdown 文件"></a>
+  <a href="docs/assets/readme/ios-execution-and-delivery.png"><img src="docs/assets/readme/ios-execution-and-delivery.png" width="100%" alt="在 iPhone 上查看执行轨迹、处理权限审批和预览交付文件"></a>
 </p>
-
-<p align="center"><sub>执行轨迹 · 权限审批 · 交付文件预览</sub></p>
 
 ## 目录
 
