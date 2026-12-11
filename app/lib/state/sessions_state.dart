@@ -134,6 +134,11 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   /// Bumped by every build and refresh: only the newest load may land.
   int _loadSeq = 0;
   int _appliedRefreshSeq = 0;
+
+  /// The load seq of an in-flight silent reconnect reconcile. While it equals
+  /// [_loadSeq], a HostReady-only refresh is redundant (the reconcile already
+  /// reads the whole list) and is skipped so the drawer never flips read-only.
+  int _silentReconcileSeq = -1;
   List<SessionSummary> _all = const [];
   Set<String> _archived = const {};
   ReadListOrigin? _origin;
@@ -266,6 +271,9 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
         _debounce = Timer(const Duration(milliseconds: 400), () {
           final change = _debouncedChange;
           _debouncedChange = false;
+          // A silent reconnect reconcile already covers this generation's
+          // ready: don't read the whole list again behind it.
+          if (!change && _silentReconcileSeq == _loadSeq) return;
           // Only a successful request started after this ready covers it.
           // A pre-ready response, newer pending/failing read or later change
           // still needs the existing recovery path.
@@ -294,10 +302,56 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       unawaited(sub.cancel());
       unawaited(workspaces.cancel());
     });
+    // Foreground reconnect to the same host: a retained, confirmed list for the
+    // same identity is still the best available data. Keep it on screen as
+    // current (re-attributed to the new live client) and reconcile it with the
+    // Host in the background, instead of a blocking full re-read that flips the
+    // drawer offline→updating on every resume from a suspended socket.
+    final retained = _origin;
+    if (host.kind == HostKind.relay &&
+        retained != null &&
+        retained.confirmed &&
+        retained.identity == identity &&
+        _all.isNotEmpty) {
+      _buildRead = null;
+      final cache = r.read(readListCacheProvider);
+      final live = cache.stamp(_visible(), identity, conn.client);
+      _origin = cache.origin(live);
+      _silentReconcileSeq = seq;
+      unawaited(_reconcileReconnect(r, conn.client, seq, identity));
+      return live;
+    }
     if (_origin == null && host.kind == HostKind.relay) {
       unawaited(_warmWhileLoading(r, host, seq));
     }
     return _buildRead = _load(r, conn.client, seq, identity);
+  }
+
+  /// Reconciles the retained session list with the Host after a foreground
+  /// reconnect, in the background. The retained list stays on screen as current
+  /// while this runs; a successful read swaps it in place, a failed one keeps it.
+  /// Unlike [_refreshNow] this never marks the drawer read-only/pending: the
+  /// list shown is already the best available data and the refresh is invisible.
+  Future<void> _reconcileReconnect(Ref r, DshClient client, int seq, ReadListIdentity? identity) async {
+    final List<SessionSummary> sessions;
+    _listsOut++;
+    try {
+      sessions = await client.listSessions();
+    } catch (_) {
+      // Keep the retained list; a later host event or refresh reconciles it.
+      return;
+    } finally {
+      _listsOut--;
+    }
+    if (!r.mounted || seq != _loadSeq) return;
+    _all = sessions.where((s) => !_deleted.contains(s.sessionId)).toList();
+    unawaited(_persistSessionList(_all));
+    final cache = r.read(readListCacheProvider);
+    cache.stamp(sessions, identity, client);
+    _origin = cache.origin(sessions);
+    _readTitles(r, client);
+    _appliedRefreshSeq = seq;
+    state = AsyncData(_visible());
   }
 
   Future<List<SessionSummary>> _load(Ref r, DshClient client, int seq, ReadListIdentity? identity) async {
