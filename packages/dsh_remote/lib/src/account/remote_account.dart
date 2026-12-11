@@ -637,7 +637,14 @@ class RemoteAccount {
     // account the browser authorized, and the exchange binds the Server's own
     // device identity to it. The phone reuses its stored identity; the commit
     /// checks that the Server returned exactly it.
-    final identity = await _ensureIdentity();
+    // When signed out there are no live credentials, so any stored identity is
+    // a leftover from a dead session (possibly revoked server-side). Reusing it
+    // makes the exchange fail DEVICE_REVOKED with no way to recover mid-request
+    // (the descriptor is bound at start). Start from a fresh identity instead so
+    // the very first authorization succeeds. A signed-in device keeps its live
+    // identity; the exchange-time recovery below covers the rare revoked-while-
+    // signed-in case.
+    final identity = await _ensureIdentity(rotate: _credentials == null);
     final verifier = toBase64Url(randomBytes(32));
     final challenge = toBase64Url(hashes.sha256.convert(utf8.encode(verifier)).bytes);
     final state = toBase64Url(randomBytes(24));
@@ -679,6 +686,19 @@ class RemoteAccount {
                 verifier,
               );
             } on RemoteApiException catch (error) {
+              // The stored identity was revoked server-side (removed from the
+              // account elsewhere, or left dead by a prior sign-out). Device
+              // login is the re-authorization boundary: replace the dead
+              // identity now so the NEXT attempt registers a fresh one, just
+              // like the password flow's recovery. This request is bound to
+              // the old descriptor and cannot be reused, so surface a
+              // retryable failure instead of looping on a dead identity.
+              if (error.code == 'DEVICE_REVOKED' || error.code == 'PEER_IDENTITY_MISMATCH') {
+                if (!cancelled) await _ensureIdentity(rotate: true);
+                throw RemoteConnectException(
+                  RemoteFailure(error.code, '登录身份已重置，请再点一次登录。', retryable: true),
+                );
+              }
               // A lost response can be fetched again until the code expires.
               if (error.code != 'CONNECTION_FAILED' && !error.retryable) rethrow;
               await Future<void>.delayed(loginPollInterval);

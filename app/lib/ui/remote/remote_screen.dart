@@ -91,6 +91,17 @@ class RemoteScreen extends ConsumerWidget {
     final ssh = ref.watch(hostsProvider.select((s) => s.ssh));
     final active = ref.watch(activeHostProvider);
     final signedIn = ref.watch(relayAccountProvider.select((a) => a.value?.signedIn ?? false));
+    // 登录成功（未登录→已登录）后直接回到 App 首页。只在真实的「签出→登入」
+    // 数据态切换时触发；初次加载或本来就已登录时不触发。
+    ref.listen(relayAccountProvider, (prev, next) {
+      if (prev is AsyncData<RelayAccountState> &&
+          next is AsyncData<RelayAccountState> &&
+          !prev.value.signedIn &&
+          next.value.signedIn &&
+          context.mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    });
     void push(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     return AppPage.list(
       title: l10n.commonRemoteHost,

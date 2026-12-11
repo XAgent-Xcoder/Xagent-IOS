@@ -25,6 +25,19 @@ class RelayAccountPage extends ConsumerWidget {
     final async = ref.watch(relayAccountProvider);
     final account = async.value ?? const RelayAccountState();
 
+    // 登录成功（未登录→已登录）后直接回到 App 首页，而不是停留在账号页。
+    // 只在真实的「签出→登入」数据态切换时触发；初次加载（prev 为 loading）或
+    // 本来就已登录时不触发，避免误把正常浏览账号页的用户弹回首页。
+    ref.listen(relayAccountProvider, (prev, next) {
+      if (prev is AsyncData<RelayAccountState> &&
+          next is AsyncData<RelayAccountState> &&
+          !prev.value.signedIn &&
+          next.value.signedIn &&
+          context.mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    });
+
     return AppPage.list(
       title: l10n.remoteXcodexAccountTitle,
       children: [

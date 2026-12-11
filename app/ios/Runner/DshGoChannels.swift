@@ -17,10 +17,11 @@ import AuthenticationServices
 final class DshAuthPresentationContext: NSObject, ASWebAuthenticationPresentationContextProviding {
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
     // UIWindowScene.windows（iOS 15+）替代废弃的 UIApplication.windows。
-    UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap(\.windows)
-      .first(where: \.isKeyWindow) ?? UIWindow()
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    if let key = scenes.flatMap(\.windows).first(where: \.isKeyWindow) { return key }
+    // 兜底取前台活跃 scene 的窗口；裸 UIWindow() 没有 windowScene，系统无法在其上呈现。
+    return scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first
+      ?? scenes.flatMap(\.windows).first ?? UIWindow()
   }
 }
 
@@ -76,6 +77,8 @@ final class DshGoChannels {
   /// presentationContextProvider 是 weak——临时实例会被立刻释放，授权页弹不出来。
   /// 强持有正在进行的登录会话的上下文，completion 时移除。
   private var authContexts = Set<DshAuthPresentationContext>()
+  /// 呈现中的授权会话，按呈现 id 持有到 completion——避免会话对象提前释放。
+  private var authSessions = [String: ASWebAuthenticationSession]()
 
   /// 通知被点开：载荷从通知自身的 userInfo 取（冷启动后内存 map 已丢，但
   /// UNNotificationRequest 还在），推给 dsh/notify/taps。
@@ -425,21 +428,35 @@ final class DshGoChannels {
           return
         }
         // 完成时把当时的呈现 id 推回 Dart，按 id 配对取消对应登录；同时移除对
-        // 呈现上下文的强引用（weak 属性只借指针，不持有，否则内存泄漏）。
+        // 呈现上下文与会话本身的强引用（weak 属性只借指针，不持有，否则内存泄漏）。
         let context = DshAuthPresentationContext()
         self.authContexts.insert(context)
         let completion: ASWebAuthenticationSession.CompletionHandler = { [weak self] _, _ in
           self?.authContexts.remove(context)
+          self?.authSessions.removeValue(forKey: id)
           self?.authChannel.invokeMethod("closed", arguments: id)
         }
+        // 回调 scheme 必须是 App 自己注册的自定义 scheme（Info.plist: xagent）。
+        // 设备流登录靠 Dart 轮询完成，登录页不会重定向回 xagent://，所以正常
+        // 流程里 completion 只在用户下滑关闭授权页时触发。此前误用 url.scheme
+        // （https）：授权页内任何 https 跳转都会被系统当成"回调完成"，授权页
+        // 中途关闭 → Dart 收到 closed → 登录被取消，真机上表现为登录失效。
         let session = ASWebAuthenticationSession(
           url: url,
-          callbackURLScheme: url.scheme,
+          callbackURLScheme: "xagent",
           completionHandler: completion
         )
         session.presentationContextProvider = context
         session.prefersEphemeralWebBrowserSession = true
-        session.start()
+        self.authSessions[id] = session
+        // start() 失败（无可用呈现窗口等）要如实报告，让 Dart 立即取消并允许
+        // 重试，而不是假装已呈现、傻等轮询超时。
+        guard session.start() else {
+          self.authSessions.removeValue(forKey: id)
+          self.authContexts.remove(context)
+          result(false)
+          return
+        }
         result(true)
       default:
         result(FlutterMethodNotImplemented)
