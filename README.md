@@ -87,21 +87,9 @@ Live Activity 可在锁屏和支持灵动岛的 iPhone 上显示运行中、待�
 
 本仓库交付 iPhone / iPad 客户端。Flutter 管理界面、会话状态与本地缓存，Swift 负责系统通知和 Live Activity。工作区及 Agent 进程由电脑端持有，桌面插件与远程服务位于 [Xagent 仓库](https://github.com/XAgent-Xcoder/Xagent)。
 
-```mermaid
-flowchart TB
-    app["iOS · Flutter 客户端"]
-    native["iOS · Swift 与 Widget"]
-    service["Xagent 远程服务"]
-    host["工作电脑 · DSH 与 Xagent 插件"]
-    apns["Apple 推送服务"]
-    app <-->|平台通道| native
-    app <-->|设备发现与信令| service
-    service <-->|主机上线与信令| host
-    app <-->|Noise 会话隧道或 SSH| host
-    host -->|任务状态| service
-    service -->|通知与活动更新| apns
-    apns -->|系统投递| native
-```
+<p align="center">
+  <a href="docs/assets/readme/ios-system-architecture.jpg"><img src="docs/assets/readme/ios-system-architecture.jpg" width="100%" alt="iOS 系统架构，展示 Flutter、Swift 与 Widget、远程服务、桌面插件和 APNs"></a>
+</p>
 
 ## 核心技术设计
 
@@ -109,20 +97,9 @@ flowchart TB
 
 原生 DSH 使用 `session/create`。Claude Code 和 Codex 由插件托管，通过 `managedAgent/create` 返回主机会话 ID。创建草稿以操作 ID 关联同一次请求，切换到手机时按主机已有会话继续。
 
-```mermaid
-sequenceDiagram
-    participant UI as Flutter 会话
-    participant SDK as DshClient / DshMux
-    participant Host as DSH / Xagent 插件
-    UI->>SDK: 打开已有会话
-    SDK->>Host: session/follow
-    Host-->>SDK: 快照和后续增量
-    SDK-->>UI: 更新对话
-    Host-->>SDK: $events 下发审批或提问
-    SDK-->>UI: 显示待处理请求
-    UI->>SDK: 允许、拒绝或回答
-    SDK->>Host: $events/result（eventId 与当前 clientId）
-```
+<p align="center">
+  <a href="docs/assets/readme/ios-session-approval-flow.jpg"><img src="docs/assets/readme/ios-session-approval-flow.jpg" width="100%" alt="iOS 会话与审批时序，展示打开会话、接收快照和增量、提交审批或回答"></a>
+</p>
 
 - **重连就绪**。每次连接重新打开 `$events`，收到 `ready` 后建立新的连接世代。审批结果绑定当前世代的 `clientId`。 [Mux 实现](packages/dsh_client/lib/src/mux.dart)
 - **历史和增量**。`session/follow` 以快照开始。持久事件按 `seq` 去重，缺口通过 `session/page` 补齐或触发重同步。流式输出的 revision 跳变也会触发重同步。 [会话流实现](packages/dsh_client/lib/src/session_api.dart)
