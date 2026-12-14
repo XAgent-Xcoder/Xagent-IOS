@@ -111,7 +111,7 @@ Xcodex 远程连接通过服务端发现主机与交换信令。客户端按网�
 
 ### 前台会话与后台状态
 
-会话流用于 App 连接主机时同步聊天和审批。后台通知由服务端经 APNs 发送。普通通知使用 **设备 token**。Live Activity 在手机端创建，按 Host 的 `runRef` 关联本轮任务并登记独立的 **活动 token**，由 Widget Extension 展示锁屏和灵动岛状态。两条链路需要分别验收。 [活动跟踪](app/lib/state/host_live_activity_state.dart) · [联调记录](docs/fork/xagent-ios-live-activity-handoff.md)
+会话流用于 App 连接主机时同步聊天和审批。后台通知由服务端经 APNs 发送。普通通知使用 **设备 token**。Live Activity 在手机端创建，按 Host 的 `runRef` 关联本轮任务并登记独立的 **活动 token**，由 Widget Extension 展示锁屏和灵动岛状态。两条链路需要分别验收。 [活动跟踪](app/lib/state/host_live_activity_state.dart) · [联调记录](docs/live-activity.md)
 
 ### 开发者从哪里读代码
 
@@ -122,7 +122,7 @@ Xcodex 远程连接通过服务端发现主机与交换信令。客户端按网�
 | **创建和同步会话** | 托管 Agent 经 [managed_agents_state.dart](app/lib/state/managed_agents_state.dart) 调用 `managedAgent/create`，使用工作区、Agent ID 和操作 ID。原生 DSH 使用 `session/create`。[session_activation.dart](packages/dsh_client/lib/src/session_activation.dart) 打开 `session/follow`，[chat_state.dart](app/lib/state/chat_state.dart) 应用事件，[session_snapshot_cache.dart](app/lib/state/session_snapshot_cache.dart) 持久化快照。 |
 | **普通推送与实时活动** | [apns_registration_state.dart](app/lib/state/apns_registration_state.dart) 处理普通通知注册。[host_live_activity_state.dart](app/lib/state/host_live_activity_state.dart) 按 Host 的 `runRef` 跟踪活动并登记独立的活动 token。[SystemActivityRunner.swift](app/ios/Runner/SystemActivityRunner.swift) 负责 ActivityKit 的创建和更新，[LiveActivityWidget](app/ios/LiveActivityWidget/) 负责锁屏和灵动岛的呈现。 |
 
-改动会话协议时，同时核对 [iOS 托管 Agent 协议说明](docs/managed-agent-mobile.md)和桌面插件的网关。排查回前台慢时，可从[会话恢复实施记录](docs/fork/2026-12-01-ios-remote-session-recovery.md)区分本地缓存首屏、传输恢复和主机数据追平。排查锁屏状态时，沿[活动订阅与 APNs 交接说明](docs/fork/xagent-ios-live-activity-handoff.md)追踪设备 token、活动 token 和状态上报。
+改动会话协议时，同时核对 [iOS 托管 Agent 协议说明](docs/managed-agent-mobile.md)和桌面插件的网关。排查回前台慢时，可从[会话恢复实施记录](docs/connection.md)区分本地缓存首屏、传输恢复和主机数据追平。排查锁屏状态时，沿[活动订阅与 APNs 交接说明](docs/live-activity.md)追踪设备 token、活动 token 和状态上报。
 
 ## 从源码运行
 
@@ -169,6 +169,8 @@ flutter run -d SIMULATOR_ID
 - **发布到 TestFlight / App Store**：在 App Store Connect 创建与主应用 Bundle ID 对应的 App 记录，检查构建号和当前上传 SDK 要求。在 Xcode 选择 `Runner`，执行 **Product → Archive**，再从 Organizer 上传。Apple 处理构建后，在 App Store Connect 分配内测或提交审核。 [Apple 上传构建说明](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
 
 ## 工程验证
+
+[工程文档](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [任务和验收](TODO.md) · [发布手册](docs/release.md)
 
 业务层往 UI 层的依赖由 [导入方向测试](app/test/arch/import_direction_test.dart) 守卫。Flutter 测试覆盖托管 Agent 创建、快照缓存和活动状态。远程包还单独覆盖 [Relay 数据通道](packages/dsh_remote/test/relay_attach_test.dart) 和 [APNs 注册协议](packages/dsh_remote/test/ios_apns_register_test.dart)。
 
