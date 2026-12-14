@@ -1,8 +1,8 @@
-# iOS任务详情
+# iOS 任务详情
 
 [返回索引](../TODO.md) · [关闭记录](../DONE.md)
 
-原清单基于 ce88121，优先级为初排，待认领。关联[主仓任务](https://github.com/XAgent-Xcoder/Xagent/blob/main/TODO.md)：登录与恢复对应 TASK-008，实时活动对应 FEAT-005、BUG-006，托管会话对应 TASK-007。
+原清单基于 ce88121，优先级为初排，待认领。参考[主仓历史任务](https://github.com/XAgent-Xcoder/Xagent/blob/591c18a/docs/tasks.md)：登录与恢复对应 TASK-008，实时活动对应 FEAT-005、BUG-006，托管会话对应 TASK-007。
 
 | 编号 | 模块 | 开发 | 测试 | 验收 | 发布 | 上线验证 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -26,6 +26,8 @@
 关联主仓通知与原生任务跟踪。按[实时活动](live-activity.md)验证 L6–L11、N4、N5，发布前查 L14 临时探针及 B 类工程配置。记录 iOS、Host、Server 版本。横幅与活动分开给结果。
 
 ## IOS-TASK-004
+
+当前范围仅 iOS 性能测量。若实测发现其他仓库需要修复，保留本编号并按证据关联。
 
 按[性能记录](performance.md)复测长对话、输入、流式输出与弱网恢复。确认同步是否中断，记录 CPU、卡顿与恢复耗时，对照同设备基线。未测阈值不作为通过标准。
 

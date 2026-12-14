@@ -1,6 +1,6 @@
 # iOS 需求与待验收
 
-[任务详情](docs/tasks.md) · [开发流程](docs/development.md) · [关闭记录](DONE.md) · [发布清单](docs/release.md)
+[任务详情](docs/tasks.md) · [开发流程](docs/development.md) · [关闭记录](DONE.md) · [发布清单](docs/release.md) · [任务归属](docs/development.md#任务归属)
 
 | 编号与详情 | 主题 | 下一步 |
 | --- | --- | --- |
