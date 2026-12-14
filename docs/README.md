@@ -3,7 +3,7 @@
 | 目的 | 维护位置 |
 | --- | --- |
 | 产品、安装、截图和源码运行 | [README](../README.md) |
-| 提需求、报告缺陷、查下一步 | [TODO](../TODO.md) · [开发流程](development.md) |
+| 提需求、报告缺陷、查下一步 | [TODO](../TODO.md) · [任务详情](tasks.md) · [开发流程](development.md) |
 | 查已关闭问题、根因与防复发措施 | [DONE](../DONE.md) |
 | 理解模块和登录流程 | [架构](architecture.md) · [托管会话](managed-agent-mobile.md) |
 | 排查锁屏恢复、列表空白、CPU 或发热 | [连接恢复](connection.md) · [性能](performance.md) |

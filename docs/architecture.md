@@ -17,6 +17,6 @@
 1. 设备发起浏览器授权，客户端保存本次领取凭据和 verifier。登录网页、设备兑换和主机上线是三个观察点。
 2. [原生授权桥](../app/ios/Runner/DshGoChannels.swift)使用 `xagent` 回调方案。检查 [Info.plist](../app/ios/Runner/Info.plist) 与实际安装包的注册。不能把任意 HTTPS 导航当授权结束。
 3. 网页通过 POST 完成绑定，App 轮询并兑换设备凭据。网页已成功而设备未上线时，分别核对取消、过期、撤销和身份不匹配。只记录错误分类，不记录完整登录 URL 或凭据。
-4. 参考提交 `b3c4fbf` 的已登出身份重建路径。不要用清空全部缓存替代定位。真机复验见 [IOS-BUG-001](../TODO.md#ios-bug-001)。
+4. 参考提交 `b3c4fbf` 的已登出身份重建路径。不要用清空全部缓存替代定位。真机复验见 [IOS-BUG-001](tasks.md#ios-bug-001)。
 
 进入工作区后按[会话契约](managed-agent-mobile.md)处理创建与续接。前台恢复与后台系统通知分别参见[连接](connection.md)和[实时活动](live-activity.md)。

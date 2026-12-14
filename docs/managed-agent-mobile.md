@@ -1,6 +1,6 @@
 # iOS 托管 Agent 会话
 
-[系统边界](architecture.md) · [联调任务](../TODO.md#ios-task-005)
+[系统边界](architecture.md) · [联调任务](tasks.md#ios-task-005)
 
 区分 DSH 原生会话、Xagent 托管会话和旧 Orca 直连。这里只描述前两者。新建与续接必须使用当前账号、主机和工作区的真实能力。
 

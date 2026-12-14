@@ -12,4 +12,4 @@
 
 从[消息行](../app/lib/ui/chat/chat_rows.dart)、[输入区](../app/lib/ui/chat/composer.dart)与[会话同步](../packages/dsh_client/lib/src/session_api.dart)定位。历史方案中的解码阈值、窗口和重试预算需要重新核对实现与样本。不要把参数设想当作实测收益。
 
-每轮写入 [IOS-TASK-004](../TODO.md#ios-task-004) 或关联 BUG。记录设备和系统、提交、基线、单一变量、前后结果、负面影响与是否保留。同步中断另按[恢复矩阵](connection.md)复验。
+每轮写入 [IOS-TASK-004](tasks.md#ios-task-004) 或关联 BUG。记录设备和系统、提交、基线、单一变量、前后结果、负面影响与是否保留。同步中断另按[恢复矩阵](connection.md)复验。

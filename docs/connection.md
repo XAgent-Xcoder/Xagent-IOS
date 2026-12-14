@@ -18,4 +18,4 @@
 | 冷启动与切换账号或主机 | 不显示其他账号或 Host 的缓存，不把旧请求结果覆盖到新会话 |
 | 主机离线后恢复 | 显示真实状态；恢复后核对原会话，未知投递先查证 |
 
-三种 Agent 分开记录。进入 app 后按改动选择 `flutter test test/state/session_list_cache_test.dart` 和 `flutter test test/state/session_snapshot_cache_test.dart`。真机结果填 [IOS-TASK-002](../TODO.md#ios-task-002)。
+三种 Agent 分开记录。进入 app 后按改动选择 `flutter test test/state/session_list_cache_test.dart` 和 `flutter test test/state/session_snapshot_cache_test.dart`。真机结果填 [IOS-TASK-002](tasks.md#ios-task-002)。
