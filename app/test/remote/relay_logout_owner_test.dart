@@ -3,6 +3,10 @@
 // mutation. No SDK close, private credential field or timer is replaced.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:xagent/state/session_list_cache.dart';
+import 'package:xagent/state/session_snapshot_cache.dart';
 
 import 'package:xagent/l10n/l10n.dart';
 import 'package:xagent/remote/relay/dsh_remote_backend.dart';
@@ -172,8 +176,19 @@ class _Fixture {
         RelayServerController.prefsKey: server.url.origin,
         ActiveHostController.prefsKey: HostRef.local.encode(),
       });
+      // Use real cache implementations without a platform path_provider plugin.
+      final cacheRoot = await Directory.systemTemp.createTemp('xagent-logout-test-');
+      addTearDown(() async {
+        if (await cacheRoot.exists()) await cacheRoot.delete();
+      });
       container = ProviderContainer(
         overrides: [
+          sessionSnapshotCacheProvider.overrideWithValue(
+            AsyncData(SessionSnapshotCache(Directory('${cacheRoot.path}/snapshots'))),
+          ),
+          sessionListCacheProvider.overrideWithValue(
+            AsyncData(SessionListCache(Directory('${cacheRoot.path}/lists'))),
+          ),
           secretStoreProvider.overrideWithValue(secrets),
           relayBackendProvider.overrideWithValue(backend),
           localConnectionProvider.overrideWith(_NoLocal.new),
@@ -241,7 +256,8 @@ class _Fixture {
     }
     await attempt('backend', backend.close);
     await attempt('observer', backend.closeObserver);
-    await attempt('server', server.close);
+    // Allow the last request body to drain after closing the real SDK clients.
+    await attempt('server', () => server.close(force: false));
     return failed;
   }
 }
@@ -318,7 +334,10 @@ Future<void> _confirmLogout(WidgetTester tester, _Fixture fixture, {required int
 Future<RelayUser> _signInAgain(WidgetTester tester, _Fixture fixture) async {
   expect(fixture.uiSignedIn, isFalse);
   expect(fixture.container.read(relayServerProvider) == fixture.server.url.origin, isTrue);
-  await tester.runAsync(() => tester.tap(find.text(appL10n.remoteXcodexSignInTitle)));
+  // The main Xcodex button now starts browser authorization. Reopen the
+  // password sheet for this fixture's self-hosted server explicitly.
+  expect(find.text(appL10n.remoteXcodexSignInTitle), findsOneWidget);
+  unawaited(showSelfHostedLogin(tester.element(find.byType(RemoteScreen))));
   await _frames(tester);
   expect(find.byType(SelfHostedLoginSheet), findsOneWidget);
   final fields = find.descendant(of: find.byType(SelfHostedLoginSheet), matching: find.byType(TextField));

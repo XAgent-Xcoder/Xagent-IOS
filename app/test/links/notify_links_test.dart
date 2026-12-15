@@ -36,6 +36,31 @@ void main() {
     expect(toasts, isEmpty);
   });
 
+  testWidgets('notify/open preserves relay targets and rejects damaged host values', (tester) async {
+    final links = StreamController<Uri>();
+    final router = LinkRouter(links.stream, grace: Duration.zero);
+    addTearDown(() async {
+      router.dispose();
+      await links.close();
+    });
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    final toasts = <String>[];
+    final opens = <(HostRef, String)>[];
+    router.attach(tester.element(find.byType(SizedBox)), toast: toasts.add);
+    registerNotifyLinks(router, open: (host, session) async {
+      opens.add((host, session));
+    });
+    await tester.pump();
+    const remote = HostRef.relay('test-1', name: 'Mac & iPad + 工作区');
+    for (final host in [remote.encode(), 'relay:test-1', HostRef.local.encode(), 'ssh:', '{"kind":"relay"', 'unknown']) {
+      links.add(Uri.parse('xagent://notify/open').replace(queryParameters: {'host': host, 'sessionId': 's+1'}));
+      await tester.pump();
+    }
+    expect(opens, [(remote, 's+1'), (remote, 's+1'), (HostRef.local, 's+1')]);
+    expect(opens.first.$1.name, remote.name);
+    expect(toasts, hasLength(3));
+  });
+
   testWidgets('notify/open missing sessionId → toast', (tester) async {
     final links = StreamController<Uri>();
     final router = LinkRouter(links.stream, grace: Duration.zero);

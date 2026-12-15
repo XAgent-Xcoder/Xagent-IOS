@@ -29,6 +29,8 @@ import 'secret_store.dart';
 class _AccountStorageState {
   Future<void> credentialWrites = Future<void>.value();
   int signInEpoch = 0;
+  int watchGeneration = 0;
+  int pendingLogouts = 0;
 }
 
 final _accountStorageStates = Expando<Map<String, _AccountStorageState>>();
@@ -463,6 +465,26 @@ class RemoteAccount {
   _Identity? _identity;
   Future<_Identity>? _creatingIdentity;
   _Credentials? _credentials;
+  int _watchEpoch = 0;
+  int? _restoredWatchGeneration;
+
+  Future<bool> approveWatch(Map<String, String> fields, bool Function() selected) async {
+    if (platform != 'dsh-app-ios' || serverUrl != defaultRemoteServer) return false;
+    final epoch = _watchEpoch;
+    final signIn = _storageState.signInEpoch;
+    final elapsed = Stopwatch()..start();
+    final generation = _storageState.watchGeneration;
+    bool current() => _storageState.pendingLogouts == 0 && _watchEpoch == epoch &&
+        generation == _storageState.watchGeneration && signIn == _storageState.signInEpoch &&
+        elapsed.elapsed < const Duration(seconds: 5) && selected();
+    if (!current()) return false;
+    final user = await currentUser();
+    if (user == null || _restoredWatchGeneration != generation || !current()) return false;
+    final token = await accessToken();
+    bool valid() => current() && _credentials?.deviceId == user.deviceId && _credentials?.accessToken == token;
+    if (!valid()) return false;
+    return api.approveWatch(token, fields, valid);
+  }
   // Shared only within this storage object and normalized server scope.
   late final _AccountStorageState _storageState;
   bool _restored = false;
@@ -506,6 +528,7 @@ class RemoteAccount {
   }
 
   Future<void> _readStoredAccount() async {
+    final generation = _storageState.watchGeneration;
     final identity = asMap(tryDecodeJson(await _secrets.read(_identityKey) ?? ''));
     try {
       if (identity != null) _identity = _Identity.fromJson(identity);
@@ -516,7 +539,10 @@ class RemoteAccount {
     try {
       if (credentials != null) {
         final parsed = _Credentials.fromJson(credentials);
-        if (parsed.deviceId == _identity?.deviceId) _credentials = parsed;
+        if (parsed.deviceId == _identity?.deviceId) {
+          _credentials = parsed;
+          _restoredWatchGeneration = generation;
+        }
       }
     } on Object {
       _credentials = null;
@@ -631,7 +657,9 @@ class RemoteAccount {
   /// never registered under two accounts. A not-yet-exchanged request is
   /// cancelled at [RemoteLogin.cancel]; an already-exchanged one stays
   /// registered on the Server.
-  Future<RemoteLogin> startDeviceLogin() => _guard(() async {
+  /// [readStorefrontGroup] is only consulted for the official origin, and
+  /// only during this attempt. A change invalidates the pending authorization.
+  Future<RemoteLogin> startDeviceLogin({Future<StorefrontGroup> Function()? readStorefrontGroup}) => _guard(() async {
     await _restore();
     // Device login is an explicit re-authorization: the phone signs in to the
     // account the browser authorized, and the exchange binds the Server's own
@@ -648,7 +676,9 @@ class RemoteAccount {
     final verifier = toBase64Url(randomBytes(32));
     final challenge = toBase64Url(hashes.sha256.convert(utf8.encode(verifier)).bytes);
     final state = toBase64Url(randomBytes(24));
-    final session = await api.startDeviceLogin(_descriptor(identity), challenge, state);
+    final readGroup = serverUrl == defaultRemoteServer ? readStorefrontGroup : null;
+    final group = readGroup == null ? null : await readGroup();
+    final session = await api.startDeviceLogin(_descriptor(identity), challenge, state, storefrontGroup: group);
     final completer = Completer<RemoteUser>();
     var cancelled = false;
     var committing = false;
@@ -659,8 +689,48 @@ class RemoteAccount {
       if (cancelled) throw cancelledError;
     }
 
+    // Cancellation may race the exchange response. Once we have the issued
+    // pair, cancel would conflict; never fall back to revoking the device.
+    String? issuedAccessToken;
+    Future<void> discardLogin() {
+      final token = issuedAccessToken;
+      issuedAccessToken = null;
+      final cleanup = token == null
+          ? api.cancelDeviceLogin(session.requestId, session.pickupToken)
+          : api.abandonDeviceLogin(session.requestId, session.pickupToken, token);
+      return cleanup.catchError((Object _) {});
+    }
+
+    Future<void> checkStorefront() async {
+      if (readGroup == null) return;
+      try {
+        final current = await readGroup();
+        checkCancelled();
+        // The deadline can pass while waiting for StoreKit or the Server.
+        if (!DateTime.now().isBefore(session.expiresAt)) {
+          throw const RemoteConnectException(
+            RemoteFailure('LOGIN_EXPIRED', 'The device login session expired.', retryable: true),
+          );
+        }
+        if (current != group) {
+          throw const RemoteConnectException(
+            RemoteFailure('STOREFRONT_CHANGED', 'The storefront changed. Please sign in again.', retryable: true),
+          );
+        }
+      } catch (error) {
+        final changed = error is RemoteConnectException && error.failure.code == 'STOREFRONT_CHANGED';
+        if (!cancelled && (issuedAccessToken != null || changed)) {
+          cancelled = true;
+          await discardLogin();
+        }
+        rethrow;
+      }
+    }
+
     Future<void> poll() async {
       while (!cancelled && DateTime.now().isBefore(session.expiresAt)) {
+        if (readGroup != null) await checkStorefront();
+        if (cancelled) return;
         DeviceLoginPoll result;
         try {
           result = await api.pollDeviceLogin(session.requestId, session.pickupToken);
@@ -677,6 +747,8 @@ class RemoteAccount {
                 RemoteFailure('INVALID_MESSAGE', 'The Server returned a mismatched device login state.', retryable: false),
               );
             }
+            if (readGroup != null) await checkStorefront();
+            checkCancelled();
             DeviceLoginCredentials credentials;
             try {
               credentials = await api.exchangeDeviceLogin(
@@ -704,6 +776,12 @@ class RemoteAccount {
               await Future<void>.delayed(loginPollInterval);
               continue;
             }
+            issuedAccessToken = credentials.tokens.accessToken;
+            if (cancelled) {
+              await discardLogin();
+              return;
+            }
+            if (readGroup != null) await checkStorefront();
             if (cancelled) return;
             // The Server must bind exactly the descriptor this device sent.
             if (credentials.deviceId != identity.deviceId) {
@@ -717,6 +795,7 @@ class RemoteAccount {
               checkCancelled: checkCancelled,
               beforeCommit: () {
                 checkCancelled();
+                issuedAccessToken = null;
                 committing = true;
               },
             );
@@ -742,14 +821,19 @@ class RemoteAccount {
     }
 
     unawaited(
-      poll().catchError((Object error) {
+      poll().catchError((Object error) async {
+        // A rejected exchange still owns its pair until beforeCommit takes it.
+        if (issuedAccessToken != null) {
+          cancelled = true;
+          await discardLogin();
+        }
         if (!completer.isCompleted) completer.completeError(_asConnectException(error));
       }),
     );
     return RemoteLogin._(session.loginUrl, 'xcodex-device', session.expiresAt, completer.future, () {
-      if (committing || completer.isCompleted) return;
+      if (cancelled || committing || completer.isCompleted) return;
       cancelled = true;
-      unawaited(api.cancelDeviceLogin(session.requestId, session.pickupToken).catchError((Object _) {}));
+      unawaited(discardLogin());
       completer.completeError(cancelledError);
     });
   });
@@ -888,7 +972,10 @@ class RemoteAccount {
       beforeWrite?.call();
       await _secrets.write(_credentialsKey, jsonEncode(credentials.toJson()));
       _credentials = credentials;
-      if (signIn) _storageState.signInEpoch++;
+      if (signIn) {
+        _storageState.signInEpoch++;
+        _restoredWatchGeneration = ++_storageState.watchGeneration;
+      }
     });
     _storageState.credentialWrites = write.catchError((Object _) {});
     return write;
@@ -900,6 +987,16 @@ class RemoteAccount {
   /// A newer committed sign-in retires further cleanup from this logout;
   /// a revoke or storage delete already issued cannot be undone here.
   Future<void> logout({bool revokeDevice = true}) async {
+    _watchEpoch++;
+    _storageState.pendingLogouts++;
+    try {
+      await _logout(revokeDevice: revokeDevice);
+    } finally {
+      _storageState.pendingLogouts--;
+    }
+  }
+
+  Future<void> _logout({required bool revokeDevice}) async {
     final epoch = _storageState.signInEpoch;
     bool isCurrent() => epoch == _storageState.signInEpoch;
     await _restore();
@@ -993,7 +1090,13 @@ class RemoteAccount {
       if (isCurrent != null && !isCurrent()) return;
       if (owner != null && !identical(_credentials, owner)) return;
       _credentials = null;
-      await _secrets.delete(_credentialsKey);
+      _storageState.watchGeneration++;
+      try {
+        await _secrets.delete(_credentialsKey);
+      } finally {
+        // A replacement may have read the old credentials during the delete.
+        _storageState.watchGeneration++;
+      }
     });
     _storageState.credentialWrites = write.catchError((Object _) {});
     return write;
@@ -1208,6 +1311,7 @@ class RemoteAccount {
       await _secrets.write(_credentialsKey, jsonEncode(saved.toJson()));
       _credentials = saved;
       _storageState.signInEpoch++;
+      _restoredWatchGeneration = ++_storageState.watchGeneration;
     });
     _storageState.credentialWrites = write.catchError((Object _) {});
     await write;
@@ -1901,6 +2005,7 @@ class RemoteAccount {
 
   /// Closes the active connection and the HTTP client.
   Future<void> close() async {
+    _watchEpoch++;
     await _active?.close();
     _active = null;
     await _connectionStates.close();

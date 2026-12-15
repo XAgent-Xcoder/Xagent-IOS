@@ -9,6 +9,7 @@ import '../../l10n/l10n.dart';
 import '../link_status.dart';
 import '../recovery_flags.dart';
 import '../secret_store.dart';
+import 'login_storefront.dart';
 import 'relay_backend.dart';
 import 'network_route.dart';
 
@@ -157,7 +158,9 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
 
   @override
   Future<RelayLoginSession> startDeviceLogin() => _map(() async {
-    final login = await account.startDeviceLogin();
+    final login = await account.startDeviceLogin(
+      readStorefrontGroup: Platform.isIOS ? createLoginStorefrontReader() : null,
+    );
     return RelayLoginSession(
       loginUrl: login.loginUrl,
       completed: _map(() async => _user(await login.result)),
@@ -548,6 +551,7 @@ class DshRemoteRelayBackend implements RelayBackend, RelayNetworkBackend, RelayP
       'FRAME_TOO_LARGE' when !failure.retryable => e(HostLinkErrorKind.other, appL10n.remoteErrUpdateNeeded),
       'LOGIN_EXPIRED' => e(HostLinkErrorKind.other, appL10n.remoteErrSignInTimeout),
       'LOGIN_CANCELLED' => e(HostLinkErrorKind.other, appL10n.remoteSignInCancelled),
+      'STOREFRONT_CHANGED' => e(HostLinkErrorKind.other, appL10n.stateSignInIncompleteRetry, retryable: true),
       'OAUTH_PROVIDER_UNAVAILABLE' => e(HostLinkErrorKind.unavailable, appL10n.remoteErrBrowserSignInUnsupported),
       // Browser device sign-in: a lost exchange response can be retried once
       // within the code's lifetime, but an expired or already-cancelled
