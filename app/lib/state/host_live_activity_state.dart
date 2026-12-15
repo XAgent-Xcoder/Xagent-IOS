@@ -12,7 +12,7 @@ import 'package:dsh_remote/dsh_remote.dart' as remote;
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode, kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../remote/relay/dsh_remote_backend.dart';
+import '../remote/relay/dsh_remote_backend.dart';
 import '../notify/host_live_activity.dart';
 import 'apns_registration_state.dart';
 import 'chat_state.dart';
