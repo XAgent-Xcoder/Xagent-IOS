@@ -155,6 +155,8 @@ flutter devices
 flutter run -d SIMULATOR_ID
 ```
 
+**设备约定**：本仓模拟测试统一使用 **iPhone 17 Pro**（iOS 26.x）。`xcrun simctl list devices available` 里选择匹配的运行时，不要使用 iPhone 16 Pro Max 或其他机型，保证截图与布局与真机验收可对照。
+
 ### 真机签名
 
 1. 在 `app/` 下先执行 `flutter build ios --simulator` 生成 Flutter 的 iOS 构建文件，然后打开 `ios/Runner.xcworkspace`。
