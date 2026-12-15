@@ -10,3 +10,4 @@
 | [IOS-TASK-004](docs/tasks.md#ios-task-004) | P1 性能与同步 | 真机待测 |
 | [IOS-TASK-005](docs/tasks.md#ios-task-005) | P2 托管会话 | 跨端待验 |
 | [IOS-TASK-006](docs/tasks.md#ios-task-006) | P2 旧资料交接 | 待维护者确认 |
+| [IOS-BUG-007](docs/tasks.md#ios-bug-007) | P2 移除伙伴小屋入口 | 核查侧边栏和切换主机面板 |

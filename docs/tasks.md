@@ -12,6 +12,7 @@
 | [IOS-TASK-004](#ios-task-004) | P1 性能与同步 | 分阶段 | 待核 | 真机待测 | 未核实 | 待核 |
 | [IOS-TASK-005](#ios-task-005) | P2 托管会话 | 已接入 | 历史部分通过 | 跨端待验 | 未核实 | 待核 |
 | [IOS-TASK-006](#ios-task-006) | P2 旧资料交接 | 待核对 | 待核 | 待维护者确认 | 不适用 | 不适用 |
+| [IOS-BUG-007](#ios-bug-007) | P2 伙伴小屋残留入口 | 完成 | 通过 | 待验收 | 待发布 | 待验证 |
 
 ## IOS-BUG-001
 
@@ -38,3 +39,20 @@
 ## IOS-TASK-006
 
 旧开源和账号卡片计划存在本地新增记录。维护者核对后把 README 拍摄结论和登录诊断分别收口，保留未验证项。未核对前不清除原稿。
+
+## IOS-BUG-007
+
+- P2 · iOS 界面开发 · 2026-12-14 · 基线 `7854a40`。
+- 打开侧边栏，点击切换主机，仍可见「伙伴小屋」。已定位 `app/lib/ui/remote/host_switcher.dart` 中的 `companionTitle` 和 `CompanionPage` 跳转。移除该菜单项及失效引用，核查侧边栏有无独立入口。保留已有数据。
+- 验收在 iPhone 和 iPad 查看侧边栏及主机切换面板，均无该入口、空白行或多余分隔线。切换主机后列表与选中状态正常，重新打开面板及重启后入口不再出现。记录设备、版本和界面复验结果。
+- 开发/测试：删除该 `SettingsTile`（`AppIcons.pet`、`companionTitle`、`companionEntrySubtitle` 及跳 `CompanionPage` 的 `onTap`）并移除同文件 `../companion/companion_page.dart` 导入；`unawaited`、`MaterialPageRoute` 他处仍用，未动。侧边栏 `sessions_drawer.dart` 仅打开同一面板、无独立入口，未改。伙伴模块、翻译资源、`companionPageLink` 深链均保留。在 `remote_widgets_test.dart` 新增无主机（连接电脑或服务器）与多主机（管理远程主机）两用例，断言找不到伙伴入口且连接/管理按钮仍可点。`flutter analyze` 无新增问题（`orca_host_config.dart` 未用导入为基线遗留，不在本任务范围）。`remote_widgets_test.dart` 18/18 通过；`ios_hide_local_entries_test.dart` 通过。`local_optional_test.dart` 的 5 个失败（`runtime-option-remote` 未找到）在基线 `7854a40` 下原样复现，属本任务遗留、非本改动引入。`remote_golden_test.dart` 与 `local_optional_golden_test.dart` 的全部 golden 在本机像素不匹配（`host_sheet` 基线即 28% 差异，与改动无关），因字体/抗锯齿环境差异无法在本机作为有效证据，须在与 golden 同环境的机器上复核。
+- 模拟器复验（iPhone 17 Pro，iOS 26.x，`D0B38D1A`）：2026-12-14 用临时探针启动 App 并自动打开切换主机面板，截图确认——面板仅「主机列表」分组（Mac-Local，带选中标记）与底部「管理远程主机」按钮，无「伙伴小屋」入口、无空白行或多余分隔线，主机行与选中显示正常。此轮为当前约定的 iPhone 17 Pro 机型。更早一轮在 iPhone 16 Pro Max（iOS 26.5，`37EEF79D`）跑过同样的探针，有主机（含「家里的 Mac」）与无主机（仅「本机」与「连接电脑或服务器」）两场景结果一致，可作旁证。探针文件用后即删、进程与模拟器已关闭，模拟器证据与真机验收分开记录，不替代 iPhone/iPad 真机验收。
+- 验收/发布/上线验证：待用户在 iPhone、iPad 真机查看侧边栏与切换主机面板确认无该入口、无空白行或多余分隔线，切换后列表与选中正常；发布与上线验证待执行。
+- 未验证：`host_sheet` 等 golden 的像素比对未在本机取得有效结论（基线即失败，环境字体差异），需与 golden 同环境复核或用户在真机上以截图复验。
+
+### 修改步骤
+
+1. 从侧边栏打开「切换主机」，确认复现。编辑 `app/lib/ui/remote/host_switcher.dart`，在包含「连接电脑 / 管理主机」的 SheetGroup 中定位 `title: l10n.companionTitle`。
+2. 删除这一个完整的 SettingsTile，包括 AppIcons.pet、companionEntrySubtitle 和跳转到 CompanionPage 的 onTap。保留同组后面的管理主机按钮、外层 SheetGroup、主机列表和切换提示。
+3. 移除该文件的 `../companion/companion_page.dart` 导入。unawaited 和 MaterialPageRoute 在别处仍有使用。搜索侧边栏及主机菜单中的 companionTitle、companionEntrySubtitle、CompanionPage，若侧边栏仅打开同一面板，无需再改。不要删除伙伴模块、翻译资源、历史数据或 Android 代码。
+4. 在已有主机切换组件测试中覆盖无主机和多主机，断言找不到伙伴入口、连接或管理按钮各场景仍可点击。对修改文件执行 flutter analyze，再做上面的界面验收。

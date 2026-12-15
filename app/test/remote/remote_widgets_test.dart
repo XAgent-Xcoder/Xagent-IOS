@@ -149,6 +149,27 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('no 伙伴小屋 entry in the sheet with no hosts; the connect button stays clickable', (tester) async {
+    SharedPreferences.setMockInitialValues(const {});
+    relay.hosts = const [];
+    await pump(tester, const _Launcher());
+    await openSheet(tester);
+    expect(find.text('伙伴小屋'), findsNothing, reason: 'companion entry removed');
+    expect(find.text('连接电脑或服务器'), findsOneWidget, reason: 'no SSH/relay hosts -> connect entry');
+    await tester.tap(find.text('连接电脑或服务器'));
+    await frames(tester);
+  });
+
+  testWidgets('no 伙伴小屋 entry with multiple hosts; the manage button stays clickable', (tester) async {
+    relay.hosts = [sampleRelayHosts.first, const RelayHost(id: 'second', name: '另一台主机', online: true)];
+    await pump(tester, const _Launcher());
+    await openSheet(tester);
+    expect(find.text('伙伴小屋'), findsNothing, reason: 'companion entry removed');
+    expect(find.text('管理远程主机'), findsOneWidget, reason: 'hosts present -> manage entry');
+    await tester.tap(find.text('管理远程主机'));
+    await frames(tester);
+  });
+
   testWidgets('picking a host with a pinned key switches right away', (tester) async {
     final c = await pump(tester, const _Launcher());
     await openSheet(tester);
