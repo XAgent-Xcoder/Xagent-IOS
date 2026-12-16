@@ -172,3 +172,52 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
 
 - `RelayAccountState` 的 `providers` 列表本期不消费（登录只用 `startDeviceLogin`）。
 - API 占位 section 的标题文案用硬编码 `'API'` 还是 l10n，以实现时最简洁为准；本期不渲染所以无文案依赖。
+
+---
+
+# 2026-12-10 Google 登录报错排查（进行中）
+
+## 结论（当前最可能根因，待仪器确认）
+
+iOS 端唯一登录入口 `startDeviceLogin()` 用 `ASWebAuthenticationSession` 打开登录页时，
+把 `callbackURLScheme` 设成了登录页 URL 自己的 scheme
+（`app/ios/Runner/DshGoChannels.swift:437` → `callbackURLScheme: url.scheme`，即 `https`）。
+SDK 头文件（`ASWebAuthenticationSession.h:65-66`）要求的是**自定义 scheme**（如 `xagent`）；
+传 `https` 时 session 可能自取消，或把网页内任意一次同域跳转都当作 callback 结束 session。
+Google 登录两次跨域跳转（`/auth/supabase/google` → Google → 回站点），最可能在第二次跳转时
+系统 session 已结束，授权页白屏/关闭 → Dart 侧判定为"用户关闭" → `cancelLogin()` →
+回到登录卡片且无错误文本。服务端已确认 Google 开启：
+`GET /api/v1/auth/methods` → `{"mode":"supabase","google":true,"emailCode":true}`。
+
+## 证据
+
+- `app/lib/ui/account/relay_account_page.dart:89`、`app/lib/ui/remote/remote_screen.dart:590`
+  都只调 `notifier.startDeviceLogin()`；没有任何调用方走 `account.login(providerId)`。
+- `packages/dsh_remote/lib/src/account/remote_account.dart:634-735` `startDeviceLogin`：
+  `api.startDeviceLogin` → 返回 `loginUrl` → 由 Dart 打开、记录 `session.loginUrl` →
+  `sheet.show(session.loginUrl)`。
+- `app/lib/state/hosts_state.dart:700-715`：iOS 上 `sheet.closed` 触发 `cancelLogin()`；
+  `sheet.show` 返回 null 则报 `stateHostBrowserFailed`。
+- 8aed75c（2026-12-04）提交说明明确写了"设备流不依赖 redirect-to-callback"，但原生实现仍传了
+  `callbackURLScheme: url.scheme`——与自己的假设矛盾。
+- `GET /api/v1/auth/providers` 与 `/api/v1/auth/config` 均 404；站点前端实际用
+  `/api/v1/auth/methods`（200）+ `/api/v1/auth/supabase/google`（需 `deviceLogin`，空体 → `AUTH_INVALID`）。
+
+## 未验证项
+
+- **未拿到真实 `loginUrl` 的 scheme/path**：`/api/v1/auth/device/start` 用伪造设备/无 verifier
+  请求体总是 `INVALID_MESSAGE`；用项目 Dart 代码跑 probe 被权限分类器拒绝，未继续。
+- **未按用户当前实际报错核对**：用户只说"报错、登录不了"，未给屏幕文案；`_closed` 取消路径
+  静默无错误，可能对不上。
+- **未在真机验证** `ASWebAuthenticationSession(callbackURLScheme: "https")` 的实际行为
+  （编译期不报；行为属推断）。
+- 服务端 `GET /api/v1/auth/device/complete` 需要真实 `browserToken`，未探测。
+
+## 下一步
+
+1. 仪器取证（单独提交、先上日志不改逻辑）：原生端记录 session start 与 completion 的
+   `error.code`/`error.domain`，Dart 端记录 `sheet.closed` id 与 `loginUrl` 的 scheme/path
+   （脱敏 query/fragment）；真机复现一次 Google 登录，确认失败点在哪一跳。
+2. 拿到证据后只改一个点：`callbackURLScheme` 改用 App 已注册的 `xagent`
+   （`app/ios/Runner/Info.plist:30`），或改用 SDK 17.4+ 的 `initWithURL:callback:` API。
+3. 改后只跑相关测试 `app/test/remote/login_sheet_scenarios_test.dart`，真机验证成功一次。
