@@ -1,7 +1,7 @@
 // The app-layer store behind the local session snapshot cache: persists the
 // authoritative snapshot for (account, host, session), isolated per account,
 // cleared on logout, bounded by LRU session count and a per-file size guard.
-// The read returns the wire frame ready for `parseFollowFrame`.
+// The read returns the validated snapshot, already parsed by the cache.
 
 import 'dart:io';
 
@@ -47,9 +47,9 @@ void main() {
 
   test('write then read recovers the snapshot byte-equal on the folded fields', () async {
     await cache.write('acct-a', 'mac', 's1', _snapshot());
-    final frame = await cache.read('acct-a', 'mac', 's1');
-    expect(frame, isNotNull);
-    final decoded = parseFollowFrame('s1', frame!) as SessionSnapshotEvent;
+    final snapshot = await cache.read('acct-a', 'mac', 's1');
+    expect(snapshot, isA<SessionSnapshotEvent>());
+    final decoded = snapshot!;
     expect(decoded.cursor, 3);
     expect(decoded.header.origin, 'claude');
     expect(decoded.projections.title, 'cached');

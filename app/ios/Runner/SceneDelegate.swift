@@ -4,6 +4,9 @@ import UIKit
 class SceneDelegate: FlutterSceneDelegate {
   // 冷启动时系统用 URL 唤起 App：把 URL 暂存到原生层，Flutter 就绪后（ready）再投递。
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+    if let response = connectionOptions.notificationResponse {
+      NotificationTapInbox.shared.receive(response)
+    }
     for context in connectionOptions.urlContexts {
       DshGoChannels.shared?.stashLaunchLink(context.url.absoluteString)
     }

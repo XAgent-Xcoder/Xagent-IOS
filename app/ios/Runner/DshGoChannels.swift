@@ -50,6 +50,37 @@ final class DshGoEventSinkHandler: NSObject, FlutterStreamHandler {
   }
 }
 
+final class NotificationTapInbox {
+  typealias Payload = [AnyHashable: Any]
+  static let shared = NotificationTapInbox()
+  private var sink: ((Payload) -> Void)?
+  private var pending: Payload?
+  private var lastID: String?
+
+  // Flutter's event channel and the application delegates deliver on the main queue.
+  func listen(_ listener: ((Payload) -> Void)?) {
+    sink = listener
+    guard let listener, let payload = pending else { return }
+    pending = nil
+    listener(payload)
+  }
+
+  func receive(_ response: UNNotificationResponse) {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    let notification = response.notification
+    let id = "\(notification.request.identifier)|\(notification.date.timeIntervalSince1970)"
+    receive(id: id, payload: notification.request.content.userInfo)
+  }
+
+  func receive(id: String, payload: Payload) {
+    guard id != lastID, let session = payload["sessionId"] as? String,
+          !session.isEmpty, session.utf16.count <= 200 else { return }
+    lastID = id
+    // Only the most recent navigation intent matters, not every push received.
+    if let sink { sink(payload) } else { pending = payload }
+  }
+}
+
 final class DshGoChannels {
   /// SceneDelegate 与 AppDelegate 共享的实例（scene 模式下深链走 scene 回调）。
   static var shared: DshGoChannels?
@@ -68,7 +99,6 @@ final class DshGoChannels {
   private let updateChannel: FlutterMethodChannel
   private let binaryMessenger: FlutterBinaryMessenger
   private let stubChannelNames: [String]
-  private var tapSink: FlutterEventSink?
   private var actionSink: FlutterEventSink?
   private var liveTokenSink: FlutterEventSink?
   private var apnsTokenSink: FlutterEventSink?
@@ -79,12 +109,6 @@ final class DshGoChannels {
   private var authContexts = Set<DshAuthPresentationContext>()
   /// 呈现中的授权会话，按呈现 id 持有到 completion——避免会话对象提前释放。
   private var authSessions = [String: ASWebAuthenticationSession]()
-
-  /// 通知被点开：载荷从通知自身的 userInfo 取（冷启动后内存 map 已丢，但
-  /// UNNotificationRequest 还在），推给 dsh/notify/taps。
-  func emitTap(payload: [AnyHashable: Any]) {
-    tapSink?(payload)
-  }
 
   /// 冷启动时系统用 URL 唤起 App 的暂存。ready 调用时投递一次，然后清空。
   func stashLaunchLink(_ absoluteString: String) {
@@ -306,9 +330,10 @@ final class DshGoChannels {
       default: result(FlutterMethodNotImplemented)
       }
     }
-    // 事件通道：onListen 时存下 sink，emitTap 时用它推。FlutterStreamHandler 是 protocol，
-    // 要专门对象，不能直接传闭包。
-    let tapHandler = DshGoEventSinkHandler() { [weak self] in self?.tapSink = $0 }
+    // 冷启动或重订阅时，等 Dart 端就绪后交付一次待处理的导航请求。
+    let tapHandler = DshGoEventSinkHandler() { sink in
+      NotificationTapInbox.shared.listen(sink.map { emit in { payload in emit(payload) } })
+    }
     notifyTaps.setStreamHandler(tapHandler)
     let actionHandler = DshGoEventSinkHandler() { [weak self] in self?.actionSink = $0 }
     notifyActions.setStreamHandler(actionHandler)

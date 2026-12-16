@@ -104,11 +104,11 @@ class FakeRemoteServer {
   /// When set, hello is answered with this error code and the socket closed.
   String? rejectHelloWith;
 
-  Future<void> close() async {
+  Future<void> close({bool force = true}) async {
     for (final peer in [...peers.values]) {
       await peer.ws.close();
     }
-    await _server.close(force: true);
+    await _server.close(force: force);
   }
 
   String _secret() => toBase64Url(randomBytes(32));

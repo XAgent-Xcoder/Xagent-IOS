@@ -17,13 +17,17 @@ void main() {
     test('accepts exactly xagent://open/<known page>', () {
       expect(pageLinkId(Uri.parse('xagent://open/engine')), 'engine');
       expect(pageLinkId(Uri.parse('xagent://open/engine/')), 'engine');
-      expect(pageLinkId(Uri.parse('DSHGO://OPEN/phone')), 'phone');
+      expect(pageLinkId(Uri.parse('XAGENT://OPEN/phone')), 'phone');
       expect(pageLinkId(Uri.parse('xagent://open/appearance')), 'appearance');
     });
 
     test('rejects other schemes, extra parts and unknown pages', () {
       for (final link in [
         'https://open/engine',
+        'DSHGO://OPEN/phone',
+        'xagent://open/forum',
+        'xagent://open/community',
+        'xagent://forum/auth?payload=test',
         'xagent://share/engine',
         'xagent://open',
         'xagent://open/',
@@ -69,12 +73,19 @@ void main() {
     expect(pageForId('search', null, engineBlocked: false, phoneBlocked: false), isNull);
   });
 
-  test('every id the guide or a reply may already use still opens', () {
-    // The ids before the settings index (0.9.6): none may stop working.
+  test('store rejects retired pages even for old shortcuts', () {
+    for (final id in ['forum', 'community']) {
+      expect(pageLinkIds, isNot(contains(id)));
+      expect(pageForId(id, null, engineBlocked: false, phoneBlocked: false), isNull);
+      expect(SettingsIndex.rows.any((spot) => spot.id == id), isFalse);
+    }
+  });
+
+  test('supported legacy page links still open', () {
     const before = {
       'schedules', 'permission', 'agent-presets', 'models', 'subagent-settings', 'agent-loop', //
-      'shell-settings', 'web-search', 'plugins', 'plugin-inventory', 'cordis', 'agent-team', 'forum', //
-      'community', 'ds-bot', 'notifications', 'workspaces', 'general', 'account', 'remote', 'phone', //
+      'shell-settings', 'web-search', 'plugins', 'plugin-inventory', 'cordis', 'agent-team', //
+      'ds-bot', 'notifications', 'workspaces', 'general', 'account', 'remote', 'phone', //
       'engine', 'diagnostics', 'settings', 'appearance', 'pets', 'shared-links', 'engine-settings', //
       'all-features', 'background',
     };

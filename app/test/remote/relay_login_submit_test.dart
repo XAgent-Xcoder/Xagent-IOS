@@ -4,6 +4,8 @@ import 'package:xagent/remote/secret_store.dart';
 import 'package:xagent/runtime/runtime_state.dart';
 import 'package:xagent/state/connection_state.dart';
 import 'package:xagent/state/hosts_state.dart';
+import 'package:xagent/state/login_sheet.dart';
+import 'package:xagent/state/platform_state.dart' show isIosProvider;
 import 'package:xagent/ui/remote/relay_login_sheet.dart';
 import 'package:xagent/ui/remote/remote_screen.dart';
 import 'package:flutter/material.dart';
@@ -43,8 +45,52 @@ Future<void> _fill(
   await tester.enterText(find.byType(TextField).at(2), password);
 }
 
+class _BrowserSheet implements LoginSheet {
+  final opened = <Uri>[];
+
+  @override
+  Stream<String> get closed => const Stream.empty();
+
+  @override
+  Future<String> show(Uri url) async {
+    opened.add(url);
+    return 'test-sheet';
+  }
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('iOS Xcodex button opens device authorization, not a password sheet', (tester) async {
+    final relay = FakeRelayBackend();
+    final sheet = _BrowserSheet();
+    usePhoneSurface(tester);
+    await tester.pumpWidget(goldenApp(
+      home: const RemoteScreen(),
+      brightness: Brightness.light,
+      overrides: [
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        relayBackendProvider.overrideWithValue(relay),
+        networkKicksProvider.overrideWithValue(const Stream.empty()),
+        isIosProvider.overrideWithValue(true),
+        loginSheetProvider.overrideWithValue(sheet),
+        localRuntimeProvider.overrideWith(
+          () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
+        ),
+      ],
+    ));
+    await _frames(tester);
+    await tester.tap(find.text('使用 xcodex 账号登录'));
+    await _frames(tester);
+    expect(relay.deviceLogins, 1);
+    expect(sheet.opened, [Uri.parse('https://agent.xcodex.vip/app/login#device_login=x')]);
+    expect(find.byType(SelfHostedLoginSheet), findsNothing);
+    expect(relay.passwordLogins, isEmpty);
+    relay.pendingDeviceLogin!.complete(sampleRelayUser);
+    await _frames(tester);
+    final c = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+    expect(c.read(relayAccountProvider).value?.user?.id, sampleRelayUser.id);
+  });
 
   testWidgets(
     'busy password sheet ignores a second keyboard submit; a new sheet can submit',
@@ -71,8 +117,9 @@ void main() {
       final c = ProviderScope.containerOf(
         tester.element(find.byType(MaterialApp)),
       );
-      await tester.tap(find.text('使用 xcodex 账号登录'));
+      unawaited(showSelfHostedLogin(tester.element(find.byType(RemoteScreen))));
       await _frames(tester);
+      expect(find.byType(SelfHostedLoginSheet), findsOneWidget);
       await _fill(tester, 'a.example.com', 'a@example.com', 'password-a');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await _frames(tester);
@@ -90,8 +137,9 @@ void main() {
       // Closing a busy sheet is allowed; a different State may submit normally.
       Navigator.of(tester.element(find.byType(SelfHostedLoginSheet))).pop();
       await _frames(tester);
-      await tester.tap(find.text('使用 xcodex 账号登录'));
+      unawaited(showSelfHostedLogin(tester.element(find.byType(RemoteScreen))));
       await _frames(tester);
+      expect(find.byType(SelfHostedLoginSheet), findsOneWidget);
       await _fill(tester, 'c.example.com', 'c@example.com', 'password-c');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await _frames(tester);

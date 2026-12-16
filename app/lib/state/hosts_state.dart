@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/l10n.dart';
 import '../remote/link_status.dart';
 import '../remote/relay/dsh_remote_backend.dart';
+import '../remote/relay/watch_pair_channel.dart';
 import 'app_info.dart';
 import '../remote/relay/relay_backend.dart';
 import '../remote/relay/webrtc_peer.dart';
@@ -389,6 +390,7 @@ final activeHostReadyProvider = FutureProvider<bool>((ref) async {
 /// self-hosted origin (an advanced option; it signs in with email + password).
 class RelayServerController extends Notifier<String?> {
   static const prefsKey = 'remote_relay_server';
+  bool _selectionRestored = false;
   bool _touched = false;
 
   @override
@@ -402,11 +404,13 @@ class RelayServerController extends Notifier<String?> {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString(prefsKey);
       if (!_touched && saved != null && saved.isNotEmpty) state = saved;
+      _selectionRestored = true;
     } catch (_) {}
   }
 
   Future<void> _set(String? origin) async {
     _touched = true;
+    _selectionRestored = true;
     if (origin == state) return;
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h.kind == HostKind.relay));
     state = origin;
@@ -505,6 +509,12 @@ final relayBackendProvider = Provider<RelayBackend>((ref) {
   unawaited(
     SharedPreferences.getInstance().then((prefs) => prefs.remove('remote_direct_p2p')).catchError((_) => false),
   );
+  if (ref.watch(isIosProvider)) {
+    final selection = ref.read(relayServerProvider);
+    bool selected() => ref.mounted && ref.read(relayServerProvider.notifier)._selectionRestored &&
+        ref.read(relayServerProvider) == selection;
+    ref.onDispose(bindWatchPairChannel((fields) => backend.account.approveWatch(fields, selected)));
+  }
   ref.onDispose(() => unawaited(backend.close()));
   return backend;
 });
@@ -761,11 +771,16 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
   Future<void> _clearCacheForCurrentAccount() async {
     final accountId = _now.user?.id;
     if (accountId == null || accountId.isEmpty) return;
-    final snapshots = await ref.read(sessionSnapshotCacheProvider.future);
-    await snapshots.clearAccount(accountId);
-    // The drawer's session list is cached the same way: drop it too.
-    final lists = await ref.read(sessionListCacheProvider.future);
-    await lists?.clearAccount(accountId);
+    // Capture both caches before sign-out changes the account-scoped list
+    // provider. The controller can be disposed while disk I/O is pending.
+    final snapshots = ref.read(sessionSnapshotCacheProvider.future);
+    final lists = ref.read(sessionListCacheProvider.future);
+    await Future.wait<void>([
+      snapshots.then((cache) => cache.clearAccount(accountId)),
+      lists.then((cache) async {
+        await cache?.clearAccount(accountId);
+      }),
+    ]);
   }
 
   /// After the relay refused the login: back to the login card if the

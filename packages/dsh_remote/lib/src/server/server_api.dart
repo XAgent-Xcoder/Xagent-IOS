@@ -9,6 +9,9 @@ import 'dart:io';
 import '../transport/peer_connection.dart' show RemoteIceServer;
 import '../util/bytes.dart';
 
+/// Login provider selection hint, never evidence of identity or location.
+enum StorefrontGroup { mainland, international, unknown }
+
 /// Default hosted Server (Xcoder's deployment).
 final Uri defaultRemoteServer = Uri.parse('https://agent.xcodex.vip');
 
@@ -516,13 +519,20 @@ class RemoteServerApi {
   /// padding; [state] is an opaque value the Server echoes back on pickup.
   /// Returns the request handle: [DeviceLoginRequest.loginUrl] is opened in a
   /// browser, [DeviceLoginRequest.pickupToken] stays on the phone only.
-  Future<DeviceLoginRequest> startDeviceLogin(DeviceDescriptor device, String codeChallenge, String state, {String? redirectUri}) async {
+  Future<DeviceLoginRequest> startDeviceLogin(
+    DeviceDescriptor device,
+    String codeChallenge,
+    String state, {
+    String? redirectUri,
+    StorefrontGroup? storefrontGroup,
+  }) async {
     final body = asMap(
       await _request('POST', '/api/v1/auth/device/start', body: {
         'device': device.toJson(),
         'codeChallenge': codeChallenge,
         'state': state,
         'redirectUri': ?redirectUri,
+        if (serverUrl == defaultRemoteServer && storefrontGroup != null) 'storefrontGroup': storefrontGroup.name,
       }),
     );
     final requestId = asString(body?['requestId']);
@@ -621,6 +631,28 @@ class RemoteServerApi {
       if (error.code == 'DEVICE_LOGIN_CONFLICT' || error.code == 'DEVICE_LOGIN_INVALID') return;
       rethrow;
     }
+  }
+
+  Future<bool> approveWatch(String token, Map<String, String> fields, bool Function() current) async {
+    if (serverUrl != defaultRemoteServer || !current()) return false;
+    final body = Map<String, String>.unmodifiable(fields);
+    if (body.length != 4 || !body.keys.toSet().containsAll({'requestId', 'identityKey', 'deviceId', 'codeChallenge'})) {
+      return false;
+    }
+    final result = await _request('POST', '/api/v1/auth/device/approve-watch',
+        bearer: token, body: body, beforeSend: current, timeout: const Duration(seconds: 4));
+    return current() && result is Map && result.length == 2 && result['status'] == 'approved' && result['requestId'] == body['requestId'];
+  }
+
+  /// Discards only the unused token pair issued by this official login flow.
+  /// Neither account logout nor device revocation has that scope.
+  Future<void> abandonDeviceLogin(String requestId, String pickupToken, String accessToken) async {
+    if (serverUrl != defaultRemoteServer) return;
+    await _request('POST', '/api/v1/auth/device/abandon', body: {
+      'requestId': requestId,
+      'pickupToken': pickupToken,
+      'accessToken': accessToken,
+    });
   }
 
   /// `POST /api/v1/auth/logout`: revokes the current login session. This is
@@ -901,6 +933,7 @@ class RemoteServerApi {
     Map<String, String> headers = const {},
     String? bearer,
     Duration? timeout,
+    bool Function()? beforeSend,
   }) async {
     final uri = serverUrl.resolve(path);
     if (uri.origin != serverUrl.origin) {
@@ -917,6 +950,11 @@ class RemoteServerApi {
         req.done.ignore();
         req.abort(deadline);
         throw deadline;
+      }
+      if (beforeSend != null && !beforeSend()) {
+        req.done.ignore();
+        req.abort();
+        throw const RemoteApiException('LOGIN_CANCELLED', 'Account selection changed.');
       }
       req.followRedirects = false;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');

@@ -3,6 +3,8 @@
 // 缺省时不打开——纯函数本身不依赖任何 Provider，便于测试。
 
 import 'app_links.dart';
+import 'dart:convert';
+
 import 'package:flutter/material.dart' show VoidCallback;
 import '../state/hosts_state.dart' show HostRef;
 
@@ -24,8 +26,36 @@ VoidCallback registerNotifyLinks(
     if (hostParam == null || hostParam.isEmpty || sessionId == null || sessionId.isEmpty) {
       return false;
     }
-    final host = HostRef.decode(hostParam);
+    final host = _notificationHost(hostParam);
+    if (host == null) return false;
     await handler(host, sessionId);
     return true;
   });
+}
+
+// HostRef.decode defaults to local for malformed preferences. A notification
+// must not open a different machine when its target is missing or corrupted.
+HostRef? _notificationHost(String raw) {
+  final host = HostRef.decode(raw);
+  if (!host.isLocal) return host;
+  if (raw == 'local' || raw == 'local:local') return HostRef.local;
+  if (raw.trimLeft().startsWith('{')) {
+    try {
+      final obj = jsonDecode(raw);
+      if (obj is Map && obj['kind'] == 'local' && obj['id'] == 'local') return HostRef.local;
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+  final separator = raw.indexOf(':');
+  if (separator < 1) return null;
+  final id = raw.substring(separator + 1);
+  if (id.trim().isEmpty) return null;
+  return switch (raw.substring(0, separator)) {
+    'ssh' => HostRef.ssh(id),
+    'relay' => HostRef.relay(id),
+    'orca' => HostRef.orca(id),
+    _ => null,
+  };
 }

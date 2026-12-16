@@ -4,6 +4,8 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var dshGoChannels: DshGoChannels?
+  private var phonePairReceiver: PhonePairReceiver?
+  private var phonePairChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -19,6 +21,33 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     dshGoChannels = DshGoChannels(messenger: engineBridge.applicationRegistrar.messenger())
     DshGoChannels.shared = dshGoChannels
+    phonePairChannel = FlutterMethodChannel(
+      name: "dsh/watch/pair", binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    if phonePairReceiver == nil {
+      phonePairReceiver = PhonePairReceiver { [weak self] fields, finish in
+        guard let channel = self?.phonePairChannel else { finish(false); return }
+        channel.invokeMethod("authorize", arguments: fields) { [weak self, weak channel] response in
+          let accepted = (response as? String) == "approved"
+          Task { @MainActor in
+            finish(accepted && channel != nil && self?.phonePairChannel === channel)
+          }
+        }
+      }
+    }
+    let storefront = FlutterMethodChannel(
+      name: "dsh/login/storefront", binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    storefront.setMethodCallHandler { call, result in
+      guard call.method == "current" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      Task { @MainActor in
+        let snapshot = await LoginStorefront.current()
+        result(snapshot)
+      }
+    }
   }
 
   // 通知被点开：载荷从通知的 userInfo 取（冷启动后内存已丢但 UNNotificationRequest 还在），
@@ -28,9 +57,10 @@ import UIKit
     didReceive response: UNNotificationResponse,
     withCompletion completion: @escaping () -> Void
   ) {
-    let payload = response.notification.request.content.userInfo
-    dshGoChannels?.emitTap(payload: payload)
-    completion()
+    DispatchQueue.main.async {
+      NotificationTapInbox.shared.receive(response)
+      completion()
+    }
   }
 
   // 系统交付 APNs 推送地址（横幅通知用）；转发给插件后交给桥缓存并推给 Dart 登记。
