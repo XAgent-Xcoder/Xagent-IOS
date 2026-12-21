@@ -16,6 +16,7 @@ import '../../state/adaptive_layout_state.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/host_live_activity_state.dart';
 import '../../state/hosts_state.dart' show HostKind, activeHostProvider;
+import '../../state/idle_sync.dart';
 import '../../state/quick_panel_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../bots/bot_alerts.dart';
@@ -312,6 +313,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
     // 二期：打开/运行 managed 会话时，前台跟踪 Host Live Activity 卡。
     ref.listen<void>(hostLiveActivityBridgeProvider, (_, _) {});
+    // 空闲后台增量同步最近会话到本地 SQLite，提升离线与冷启动覆盖率。
+    ref.listen<bool>(idleSyncControllerProvider, (_, _) {});
     return SafeModeNoticeListener(
       child: PhoneStopWatcher(
         child: PopScope(
