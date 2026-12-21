@@ -10,9 +10,9 @@
 
 依据 [IOS-ADR-002](decisions/IOS-ADR-002.md)，远程主机（`relay`）的会话正文与侧边栏列表通过系统 `libsqlite3`（[local_sqlite.dart](../app/lib/state/local_sqlite.dart)，WAL 模式）按账号分库持久化为 `<root>/<account>.db`：
 
-- **增量落盘与合并**：聊天页在线收到的 `SessionLogEvent`（防抖 400ms、`turn/end` 立即落盘）及 `loadOlder` 加载的旧历史均按 `(host_id, session_id, seq)` 增量写入；后续重连拿到新窗口快照时与已存旧历史合并，不擦除先前翻阅的记录。侧边栏 `$events` 变更按行增量 `upsert`。
+- **增量拉取与合并**：冷启动从 SQLite 预热已有历史后，`ChatController` 会把已落盘游标 `afterSeq` 传给 `DshClient.watch`（[session_api.dart](../packages/dsh_client/lib/src/session_api.dart)），并将远程重连首窗收紧为最小尾窗（1 轮 / 最多 20 条，替代无缓存时的 2 轮 / 200 条）。收到 `cursor >= afterSeq` 的快照时以增量 resync 合并，保留内存与磁盘中的旧历史，若中间有缺口仅通过 `session/page` 补齐 `[afterSeq+1, firstSeq)`；若 `cursor < afterSeq`（会话重建/分叉）则自动降级为全量替换。侧边栏刷新在 SQLite 内按行 diff 仅写入变更/删除行。
 - **隔离与自愈**：切账号切换独立 `.db` 文件，登出时并行关闭并删除账号库（含 WAL/SHM 及遗留 JSON 目录）；库文件损坏或 schema 变更时自动清库重同步，不丢失 Host 端原始数据。
-- **当前边界**：既有 Host 协议 `session/follow` 与 `session/list` 暂不支持传 `afterSeq` 或列表游标，冷启动重连仍会拉取近窗快照与完整列表后再合并进本地库；网络层真增量留待 Xagent 主仓扩展协议后联动。
+- **跨端边界**：`WatchOptions` 已预留 `sendAfterSeq` 开关（默认 `false` 兼容现有 Host）；待 Xagent 主仓 Host 支持 `session/follow(afterSeq)` 零载荷差量与 `session/list(sinceUpdatedAt)` 列表增量后再按能力协商开启。
 
 ## 恢复矩阵
 

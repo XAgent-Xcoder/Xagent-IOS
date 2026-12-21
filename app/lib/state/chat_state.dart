@@ -499,16 +499,26 @@ class ChatController extends Notifier<ChatState> {
   }
 
   /// Persists the authoritative follow snapshot so the next cold start can
-  /// warm its first screen from it. Only fresh (`!isResync`) snapshots: a
-  /// resync is a gap repair and must not overwrite a good cache with a
-  /// different window. Relay hosts are keyed by the account's user id.
+  /// warm its first screen from it. Full snapshots merge via `write`; resync
+  /// delta snapshots append only their new events and updated cursor/projections
+  /// into SQLite without wiping persisted older history.
   Future<void> _persistSnapshot(SessionSnapshotEvent event) async {
-    if (event.isResync) return;
     final host = ref.read(activeHostProvider);
     if (host.kind != HostKind.relay) return;
     final accountId = ref.read(relayAccountProvider).value?.user?.id;
     if (accountId == null || accountId.isEmpty) return;
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    if (event.isResync) {
+      await cache.appendEvents(
+        accountId,
+        host.id,
+        sessionId,
+        event.events,
+        cursor: event.cursor,
+        projections: event.projections,
+      );
+      return;
+    }
     await cache.write(accountId, host.id, sessionId, event);
   }
 
@@ -978,6 +988,17 @@ class ChatController extends Notifier<ChatState> {
     // Local engines pass the client default literals — never null, which the
     // Host would answer with its own mid-turn cut.
     final remote = ref.read(activeHostProvider).kind == HostKind.relay;
+    // When SQLite (or an earlier watch) has already warmed this relay session,
+    // resume incrementally from its durable cursor: request a minimal tail
+    // window instead of re-downloading 200 messages, preserve already-warmed
+    // older turns, and let `_SessionWatch` gap-fill only `[afterSeq+1, firstSeq)`.
+    final cachedCursor = (remote && _transcript.items.isNotEmpty && _transcript.cursor >= 0)
+        ? _transcript.cursor
+        : null;
+    final turnWindow = !remote
+        ? const TurnWindow(50, 2)
+        : (cachedCursor != null ? const TurnWindow(1, 1) : const TurnWindow(15, 2));
+    final maxMessages = !remote ? 500 : (cachedCursor != null ? 20 : 200);
     _sub = client
         .watch(
           sessionId,
@@ -986,8 +1007,9 @@ class ChatController extends Notifier<ChatState> {
             includeSyncEvents: true,
             activate: true,
             snapshotFirst: RecoveryFlags.current.snapshotFirst,
-            turnWindow: remote ? const TurnWindow(15, 2) : const TurnWindow(50, 2),
-            maxMessages: remote ? 200 : 500,
+            turnWindow: turnWindow,
+            maxMessages: maxMessages,
+            afterSeq: cachedCursor,
             activationAllowed: () {
               if (!current()) return false;
               return _activationAllowed;

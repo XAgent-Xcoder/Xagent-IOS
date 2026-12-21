@@ -380,8 +380,9 @@ class LocalSessionStore {
     }
   }
 
-  /// Replaces the persisted session list for `(account, host)` inside a single
-  /// transaction.
+  /// Incrementally reconciles the persisted session list for `(account, host)`
+  /// inside a single transaction: only changed/added rows are written and only
+  /// removed rows are deleted, avoiding full-table churn on unchanged refreshes.
   void writeSummaries(
     String account,
     String host,
@@ -402,9 +403,20 @@ class LocalSessionStore {
     if (db == null) return;
     try {
       db.transaction(() {
-        db.execute('DELETE FROM session_summaries WHERE host_id = ?', [host]);
+        final existingRows = db.query(
+          'SELECT session_id, sort_order, summary_json FROM session_summaries WHERE host_id = ?',
+          [host],
+        );
+        final existing = <String, (int, String)>{
+          for (final row in existingRows)
+            row['session_id'] as String: (row['sort_order'] as int, row['summary_json'] as String),
+        };
+        final incomingIds = <String>{};
         for (var i = 0; i < encoded.length; i++) {
           final (s, json) = encoded[i];
+          incomingIds.add(s.sessionId);
+          final prev = existing[s.sessionId];
+          if (prev != null && prev.$1 == i && prev.$2 == json) continue;
           db.execute(
             '''
             INSERT OR REPLACE INTO session_summaries
@@ -413,6 +425,14 @@ class LocalSessionStore {
             ''',
             [host, s.sessionId, s.updatedAt.millisecondsSinceEpoch, i, json],
           );
+        }
+        for (final staleId in existing.keys) {
+          if (!incomingIds.contains(staleId)) {
+            db.execute(
+              'DELETE FROM session_summaries WHERE host_id = ? AND session_id = ?',
+              [host, staleId],
+            );
+          }
         }
       });
     } on Object {

@@ -105,6 +105,91 @@ void main() {
     expect(options.turnWindow?.toJson(), {'minMessages': 15, 'minTurns': 2},
         reason: 'a relay Host must get the tightened initial window');
     expect(options.maxMessages, 200, reason: 'a relay Host must get the tightened message cap');
+    expect(options.afterSeq, isNull, reason: 'no persisted history yet');
+  });
+
+  test('a relay host warmed from SQLite resumes incrementally with afterSeq and a minimal tail window', () async {
+    final client = _RecordingClient();
+    final tmp = await Directory.systemTemp.createTemp('remote-window-warm-');
+    _mockApplicationSupport(tmp);
+    final cache = SessionSnapshotCache(Directory('${tmp.path}/root'));
+    addTearDown(() async {
+      cache.close();
+      await tmp.delete(recursive: true);
+    });
+    addTearDown(client.close);
+
+    // Pre-populate SQLite with seq 1..3 so cold start warms before connecting.
+    await cache.write(
+      'u1',
+      'mac',
+      's1',
+      SessionSnapshotEvent(
+        sessionId: 's1',
+        header: SessionHeader(
+          id: 's1',
+          version: 4,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(1750000000000),
+          isSeeded: false,
+          origin: 'claude',
+        ),
+        cursor: 3,
+        events: [
+          for (var i = 1; i <= 3; i++)
+            SessionLogEvent.fromJson({
+              'seq': i,
+              'time': 1750000000000 + i,
+              'type': i == 3 ? 'turn/end' : 'user/message',
+              'data': i == 3
+                  ? {'turn': 1, 'reason': 'done'}
+                  : {
+                      'id': 'm$i',
+                      'role': 'user',
+                      'content': [
+                        {'type': 'text', 'text': 'cached $i'},
+                      ],
+                      'source': {'kind': 'user'},
+                    },
+            }),
+        ],
+        hasMore: false,
+        projections: const SessionProjections(-1, {'title': 'Cached'}),
+        assistantRevision: null,
+        activeAttempt: null,
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        activeConnectionProvider.overrideWith((ref) => AsyncData(ref.watch(_connection))),
+        activeHostProvider.overrideWith(_RelayHost.new),
+        relayAccountProvider.overrideWith(() => _RelayAccount()),
+        sessionSnapshotCacheProvider.overrideWithValue(AsyncData(cache)),
+        currentSessionProvider.overrideWith(() => FixedSession('s1')),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // Warm while offline first (client == null), then connect.
+    container.read(chatProvider('s1'));
+    for (var i = 0; i < 40 && container.read(chatProvider('s1')).items.isEmpty; i++) {
+      await pumpEventQueue();
+    }
+    expect(container.read(chatProvider('s1')).items, isNotEmpty);
+
+    container.read(_connection.notifier).set(
+      HostConnection(client: client, isLocal: false, kind: HostKind.relay, hostId: 'mac'),
+    );
+    container.read(chatProvider('s1'));
+    await pumpEventQueue();
+    await pumpEventQueue();
+
+    expect(client.watched, hasLength(1));
+    final options = client.watched.single.$2;
+    expect(options.afterSeq, 3, reason: 'warmed SQLite cursor is handed off to watch');
+    expect(options.turnWindow?.toJson(), {'minMessages': 1, 'minTurns': 1},
+        reason: 'minimal tail window avoids re-downloading 200 cached messages');
+    expect(options.maxMessages, 20);
   });
 
   test('a local engine keeps the client-default window, not a Host-default cut', () async {

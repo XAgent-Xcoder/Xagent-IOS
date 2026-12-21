@@ -73,6 +73,8 @@ class WatchOptions {
     this.includeSyncEvents = false,
     this.hostRequestGrace = const Duration(seconds: 3),
     this.snapshotFirst = true,
+    this.afterSeq,
+    this.sendAfterSeq = false,
   });
 
   /// Request activation on a confirmed compatible Host. Passive readers keep
@@ -121,6 +123,18 @@ class WatchOptions {
   /// until the gap is contiguous. Defaults to false so every existing watch
   /// keeps the original behavior.
   final bool snapshotFirst;
+
+  /// Last durable `seq` already persisted locally (e.g. from SQLite). When
+  /// provided, the first `session/follow` snapshot with `cursor >= afterSeq` is
+  /// treated as an incremental resync (preserving already-warmed older history
+  /// and gap-filling only `[afterSeq + 1, firstSeq)` via `session/page`). If
+  /// `cursor < afterSeq`, the watch falls back to a full replacement snapshot.
+  final int? afterSeq;
+
+  /// When true and [afterSeq] (or the current cursor) is known, sends
+  /// `'afterSeq'` on the `session/follow` request for Hosts that support
+  /// server-side delta snapshots. Defaults to false for legacy Host safety.
+  final bool sendAfterSeq;
 }
 
 class FileReceipt {
@@ -1025,7 +1039,7 @@ class _Resync implements Exception {
 ///    pending when the stream was opened; after a reconnect they may repeat
 ///    with the same `eventId` (dedupe by it).
 class _SessionWatch {
-  _SessionWatch(this.client, this.sessionId, this.options) {
+  _SessionWatch(this.client, this.sessionId, this.options) : _lastSeq = options.afterSeq ?? -1 {
     _controller = StreamController<DshEvent>(onListen: _start, onCancel: _stop);
   }
 
@@ -1038,7 +1052,7 @@ class _SessionWatch {
   StreamSubscription<DshConnectionState>? _stateSub;
   MuxStream? _current;
   bool _stopped = false;
-  int _lastSeq = -1;
+  int _lastSeq;
   int? _assistantRevision;
 
   /// Snapshot-first gap ledger. Each entry "from-before" is a half-open
@@ -1168,6 +1182,7 @@ class _SessionWatch {
     if (options.assistantStream) 'assistantStream': true,
     if (options.maxMessages != null) 'maxMessages': options.maxMessages,
     if (options.turnWindow != null) 'turnWindow': options.turnWindow!.toJson(),
+    if (options.sendAfterSeq && _lastSeq >= 0) 'afterSeq': _lastSeq,
   };
 
   /// Sleeps [delay]; false when the watch stopped meanwhile.
@@ -1248,8 +1263,18 @@ class _SessionWatch {
         await for (final item in stream.items) {
           if (_stopped) break;
           if (!opened) {
-            final first = parseFollowFrame(sessionId, item, isResync: _lastSeq >= 0);
-            if (first is! SessionSnapshotEvent) throw const _Resync('follow opened without snapshot');
+            final parsed = parseFollowFrame(sessionId, item, isResync: _lastSeq >= 0);
+            if (parsed is! SessionSnapshotEvent) throw const _Resync('follow opened without snapshot');
+            // If the Host cursor is behind our cached _lastSeq, the session
+            // was reset or diverged — drop resync mode and replace cleanly.
+            final SessionSnapshotEvent first;
+            if (parsed.isResync && _lastSeq >= 0 && parsed.cursor < _lastSeq) {
+              _pendingGaps.clear();
+              _lastSeq = -1;
+              first = parseFollowFrame(sessionId, item, isResync: false) as SessionSnapshotEvent;
+            } else {
+              first = parsed;
+            }
             await _onSnapshot(first);
             opened = true;
             if (options.activate) {
