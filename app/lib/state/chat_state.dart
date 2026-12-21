@@ -17,6 +17,7 @@ import 'hosts_state.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider;
 import 'run_pulse.dart';
+import 'session_media_cache.dart';
 import 'session_snapshot_cache.dart';
 import 'sessions_state.dart';
 
@@ -579,6 +580,12 @@ class ChatController extends Notifier<ChatState> {
     if (accountId == null || accountId.isEmpty) return;
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
     await cache.deleteSession(accountId, host.id, sessionId);
+    try {
+      final media = await ref.read(sessionMediaCacheProvider.future);
+      await media.deleteSession(accountId, host.id, sessionId);
+    } on Object {
+      // Best-effort media cleanup.
+    }
   }
 
   /// The fresh Host snapshot applied to the transcript (the `_onSnapshot`

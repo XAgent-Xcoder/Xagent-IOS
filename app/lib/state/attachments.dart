@@ -9,6 +9,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../l10n/l10n.dart';
 import 'connection_state.dart';
+import 'hosts_state.dart' show HostKind, activeHostProvider, relayAccountProvider;
+import 'session_media_cache.dart';
 
 /// Something picked in the composer and not sent yet.
 ///
@@ -268,16 +270,37 @@ class DeviceAttachmentPicker implements AttachmentPicker {
 final attachmentPickerProvider = Provider<AttachmentPicker>((ref) => const DeviceAttachmentPicker());
 
 /// Bytes of an image a session's log refers to (`session/attachment`), for
-/// thumbnails of sent messages. Dropped once no bubble shows it.
+/// thumbnails of sent messages. Served from the per-account local byte cache
+/// once seen so offline re-entry still renders images and scrolling back costs
+/// no RPC. Dropped from memory once no bubble shows it.
 final sessionImageProvider = FutureProvider.autoDispose.family<Uint8List, (String, ImageAttachment)>((ref, key) async {
   final (sessionId, attachment) = key;
   final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
-  if (client == null) throw StateError(appL10n.commonNotConnected);
   // Scrolling a bubble out and back shouldn't refetch; let it go a bit later.
   final link = ref.keepAlive();
   Timer? release;
   ref.onCancel(() => release = Timer(const Duration(seconds: 30), link.close));
   ref.onResume(() => release?.cancel());
   ref.onDispose(() => release?.cancel());
-  return (await client.attachment(sessionId, attachment)).bytes;
+
+  final host = ref.watch(activeHostProvider);
+  final accountId = host.kind == HostKind.relay ? ref.read(relayAccountProvider).value?.user?.id : null;
+  SessionMediaCache? mediaCache;
+  if (accountId != null && accountId.isNotEmpty) {
+    try {
+      final cache = await ref.read(sessionMediaCacheProvider.future);
+      mediaCache = cache;
+      final cached = await cache.read(accountId, host.id, sessionId, attachment.attachmentId);
+      if (cached != null) return cached;
+    } on Object {
+      mediaCache = null;
+    }
+  }
+
+  if (client == null) throw StateError(appL10n.commonNotConnected);
+  final bytes = (await client.attachment(sessionId, attachment)).bytes;
+  if (mediaCache != null && accountId != null && accountId.isNotEmpty) {
+    unawaited(mediaCache.write(accountId, host.id, sessionId, attachment.attachmentId, bytes));
+  }
+  return bytes;
 });

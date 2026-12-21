@@ -18,6 +18,7 @@ import '../remote/ssh/ssh_transport.dart';
 import 'sessions_state.dart';
 import 'read_list_epoch.dart';
 import 'session_list_cache.dart';
+import 'session_media_cache.dart';
 import 'session_snapshot_cache.dart';
 import 'login_sheet.dart';
 import 'platform_state.dart' show isIosProvider;
@@ -775,6 +776,7 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
     // provider. The controller can be disposed while disk I/O is pending.
     final snapshots = ref.read(sessionSnapshotCacheProvider.future);
     final lists = ref.read(sessionListCacheProvider.future);
+    final media = ref.read(sessionMediaCacheProvider.future);
     await Future.wait<void>([
       snapshots.then((cache) => cache.clearAccount(accountId)).catchError((Object _) {}),
       lists
@@ -782,6 +784,7 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
             await cache?.clearAccount(accountId);
           })
           .catchError((Object _) {}),
+      media.then((cache) => cache.clearAccount(accountId)).catchError((Object _) {}),
     ]);
   }
 

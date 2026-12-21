@@ -11,6 +11,7 @@
 依据 [IOS-ADR-002](decisions/IOS-ADR-002.md)，远程主机（`relay`）的会话正文与侧边栏列表通过系统 `libsqlite3`（[local_sqlite.dart](../app/lib/state/local_sqlite.dart)，WAL 模式）按账号分库持久化为 `<root>/<account>.db`：
 
 - **增量拉取与合并**：冷启动从 SQLite 预热已有历史后，`ChatController` 会把已落盘游标 `afterSeq` 传给 `DshClient.watch`（[session_api.dart](../packages/dsh_client/lib/src/session_api.dart)），并将远程重连首窗收紧为最小尾窗（1 轮 / 最多 20 条，替代无缓存时的 2 轮 / 200 条）。收到 `cursor >= afterSeq` 的快照时以增量 resync 合并，保留内存与磁盘中的旧历史，若中间有缺口仅通过 `session/page` 补齐 `[afterSeq+1, firstSeq)`；若 `cursor < afterSeq`（会话重建/分叉）则自动降级为全量替换。侧边栏刷新在 SQLite 内按行 diff 仅写入变更/删除行。
+- **图片字节缓存**：[session_media_cache.dart](../app/lib/state/session_media_cache.dart) 按 `<root>/<account>/<host>/<session>/<id>.bin` 缓存 `session/attachment` 图片字节（单图上限 20 MB、单账号总预算 256 MB、按 mtime 淘汰）。[attachments.dart](../app/lib/state/attachments.dart) 的 `sessionImageProvider` 先读本地再请求 Host，离线重进可直接显示已看过的图片；删除会话或登出账号时同步清理。
 - **隔离与自愈**：切账号切换独立 `.db` 文件，登出时并行关闭并删除账号库（含 WAL/SHM 及遗留 JSON 目录）；库文件损坏或 schema 变更时自动清库重同步，不丢失 Host 端原始数据。
 - **跨端边界**：`WatchOptions` 已预留 `sendAfterSeq` 开关（默认 `false` 兼容现有 Host）；待 Xagent 主仓 Host 支持 `session/follow(afterSeq)` 零载荷差量与 `session/list(sinceUpdatedAt)` 列表增量后再按能力协商开启。
 
