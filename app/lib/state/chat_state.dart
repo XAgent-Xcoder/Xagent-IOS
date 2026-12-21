@@ -512,6 +512,65 @@ class ChatController extends Notifier<ChatState> {
     await cache.write(accountId, host.id, sessionId, event);
   }
 
+  /// Buffers live durable [SessionLogEvent]s and flushes them incrementally to
+  /// SQLite so newly arrived messages survive app restarts without rewriting
+  /// the whole session.
+  final List<SessionLogEvent> _pendingPersistEvents = [];
+  Timer? _persistFlushTimer;
+
+  void _enqueueIncrementalEvent(SessionLogEvent event, {bool flushNow = false}) {
+    final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    _pendingPersistEvents.add(event);
+    if (flushNow) {
+      _persistFlushTimer?.cancel();
+      _persistFlushTimer = null;
+      unawaited(_flushIncrementalEvents());
+      return;
+    }
+    _persistFlushTimer ??= Timer(const Duration(milliseconds: 400), () {
+      _persistFlushTimer = null;
+      unawaited(_flushIncrementalEvents());
+    });
+  }
+
+  Future<void> _flushIncrementalEvents() async {
+    if (_pendingPersistEvents.isEmpty) return;
+    final batch = List<SessionLogEvent>.of(_pendingPersistEvents);
+    _pendingPersistEvents.clear();
+    if (!ref.mounted) return;
+    final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    final accountId = ref.read(relayAccountProvider).value?.user?.id;
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    await cache.appendEvents(accountId, host.id, sessionId, batch, cursor: _transcript.cursor);
+  }
+
+  Future<void> _persistOlderPage(HistoryPage page) async {
+    final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    final accountId = ref.read(relayAccountProvider).value?.user?.id;
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    await cache.appendEvents(
+      accountId,
+      host.id,
+      sessionId,
+      page.events,
+      hasMore: page.hasMore,
+    );
+  }
+
+  Future<void> _deletePersistedSession() async {
+    final host = ref.read(activeHostProvider);
+    if (host.kind != HostKind.relay) return;
+    final accountId = ref.read(relayAccountProvider).value?.user?.id;
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionSnapshotCacheProvider.future);
+    await cache.deleteSession(accountId, host.id, sessionId);
+  }
+
   /// The fresh Host snapshot applied to the transcript (the `_onSnapshot`
   /// path), for tests: proves a warmed cache is replaced outright and the
   /// re-warm guard then keeps the stale cache from clobbering the new window.
@@ -678,6 +737,9 @@ class ChatController extends Notifier<ChatState> {
       release?.cancel();
       _flush?.cancel();
       _flush = null;
+      _persistFlushTimer?.cancel();
+      _persistFlushTimer = null;
+      _pendingPersistEvents.clear();
       _stopTimeout?.cancel();
       _awayTimer?.cancel();
       _sessionAwayTimer?.cancel();
@@ -1028,6 +1090,9 @@ class ChatController extends Notifier<ChatState> {
               if (!_syncReady.isCompleted) _syncReady.complete(true);
               _activateInteraction();
             } else if (changed) {
+              if (event is SessionLogEvent) {
+                _enqueueIncrementalEvent(event, flushNow: event is TurnEndedEvent);
+              }
               _schedule();
             }
           },
@@ -1038,6 +1103,7 @@ class ChatController extends Notifier<ChatState> {
             if (!_syncReady.isCompleted) _syncReady.complete(false);
             // Deleted elsewhere: back to a new chat, nothing to report.
             if (e is DshRemoteException && e.code == 'session/not-found') {
+              unawaited(_deletePersistedSession());
               if (ref.read(currentSessionProvider) == sessionId) {
                 ref.read(currentSessionProvider.notifier).select(null);
               }
@@ -2134,6 +2200,7 @@ class ChatController extends Notifier<ChatState> {
       // A done event may have arrived before its run was loaded. Fold the
       // merged log in seq order so paging cannot resurrect a finished command.
       _transcript.events.forEach(_applyCommandEvent);
+      unawaited(_persistOlderPage(page));
       _historyRead = null;
       state = state.copyWith(loadingOlder: false);
       _publish();

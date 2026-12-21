@@ -412,6 +412,16 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     return (await cache?.read(accountId, host.id)) ?? const [];
   }
 
+  /// Incrementally persists a single added/updated session summary row.
+  Future<void> _upsertSessionSummary(SessionSummary summary) async {
+    final host = _host;
+    if (host == null || host.kind != HostKind.relay) return;
+    final accountId = ref.read(relayAccountProvider.select((a) => a.value?.user?.id));
+    if (accountId == null || accountId.isEmpty) return;
+    final cache = await ref.read(sessionListCacheProvider.future);
+    await cache?.upsert(accountId, host.id, summary);
+  }
+
   /// Writes the host's session list to disk. No-op for a host we don't cache.
   Future<void> _persistSessionList(List<SessionSummary> sessions) async {
     final host = _host;
@@ -452,6 +462,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     final at = _all.indexWhere((s) => s.sessionId == row.sessionId);
     _all = at < 0 ? [..._all, row] : (List.of(_all)..[at] = row);
     state = AsyncData(_visible());
+    unawaited(_upsertSessionSummary(row));
     return true;
   }
 

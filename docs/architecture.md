@@ -6,7 +6,7 @@
 
 | 入口 | 负责内容 | 排查方向 |
 | --- | --- | --- |
-| [Flutter 状态](../app/lib/state/) | 登录、主机选择、工作区与会话列表 | 当前账号、Host、连接代次 |
+| [Flutter 状态](../app/lib/state/) | 登录、主机选择、工作区、会话列表与本地 SQLite 持久化（[IOS-ADR-002](decisions/IOS-ADR-002.md)） | 当前账号、Host、连接代次与本地库隔离 |
 | [Dart 客户端](../packages/dsh_client/lib/src/) | 会话 RPC、事件与恢复 | 请求错误、游标与重复输入 |
 | [远程传输](../packages/dsh_remote/lib/src/) | 远程服务、连接与通道 | 服务地址、路径协商、重连 |
 | [Runner](../app/ios/Runner/) | 原生授权与通知桥 | 生命周期、回调和签名 |

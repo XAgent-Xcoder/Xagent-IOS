@@ -43,7 +43,10 @@ void main() {
     cache = SessionSnapshotCache(Directory('${tmp.path}/root'));
   });
 
-  tearDown(() => tmp.delete(recursive: true));
+  tearDown(() async {
+    cache.close();
+    await tmp.delete(recursive: true);
+  });
 
   test('write then read recovers the snapshot byte-equal on the folded fields', () async {
     await cache.write('acct-a', 'mac', 's1', _snapshot());
@@ -100,10 +103,138 @@ void main() {
     expect(await cache.read('acct-a', 'mac', 's1'), isNull, reason: 'no file landed under the shared root');
   });
 
-  test('a corrupt or truncated file reads null without throwing', () async {
+  test('a corrupt or truncated database reads null without throwing and recovers on write', () async {
     await cache.write('acct-a', 'mac', 's1', _snapshot());
-    final file = File('${tmp.path}/root/acct-a/mac/s1.json');
-    await file.writeAsString('{"type":"snapshot","cursor":');
+    cache.close();
+    final file = File('${tmp.path}/root/acct-a.db');
+    await file.writeAsString('not-a-valid-sqlite-database-header');
     expect(await cache.read('acct-a', 'mac', 's1'), isNull);
+    // Subsequent write recreates the database cleanly.
+    await cache.write('acct-a', 'mac', 's1', _snapshot(records: 2));
+    final recovered = await cache.read('acct-a', 'mac', 's1');
+    expect(recovered?.events.map((e) => e.seq), [1, 2]);
+  });
+
+  test('appendEvents incrementally persists live events across reopen', () async {
+    await cache.write('acct-a', 'mac', 's1', _snapshot(records: 2));
+    final extra = [
+      SessionLogEvent.fromJson({
+        'seq': 3,
+        'time': 1750000000003,
+        'type': 'user/message',
+        'data': {
+          'id': 'm3',
+          'role': 'user',
+          'content': [{'type': 'text', 'text': 'hi 3'}],
+          'source': {'kind': 'user'},
+        },
+      }),
+      SessionLogEvent.fromJson({
+        'seq': 4,
+        'time': 1750000000004,
+        'type': 'turn/end',
+        'data': {'turn': 2, 'reason': 'done'},
+      }),
+    ];
+    await cache.appendEvents('acct-a', 'mac', 's1', extra, cursor: 4);
+    cache.close();
+
+    final reopened = SessionSnapshotCache(Directory('${tmp.path}/root'));
+    addTearDown(reopened.close);
+    final loaded = await reopened.read('acct-a', 'mac', 's1');
+    expect(loaded, isNotNull);
+    expect(loaded!.cursor, 4);
+    expect(loaded.events.map((e) => e.seq), [1, 2, 3, 4]);
+    expect(loaded.events[2].data['id'], 'm3');
+  });
+
+  test('fresh window snapshot merges with persisted older history instead of wiping it', () async {
+    // Initial snapshot holds seq 4..5 with hasMore=true.
+    final initial = SessionSnapshotEvent(
+      sessionId: 's1',
+      header: _snapshot().header,
+      cursor: 5,
+      events: [
+        for (var i = 4; i <= 5; i++)
+          SessionLogEvent.fromJson({
+            'seq': i,
+            'time': 1750000000000 + i,
+            'type': 'user/message',
+            'data': {
+              'id': 'm$i',
+              'role': 'user',
+              'content': [{'type': 'text', 'text': 'hi $i'}],
+              'source': {'kind': 'user'},
+            },
+          }),
+      ],
+      hasMore: true,
+      projections: const SessionProjections(-1, {'title': 'merged'}),
+      assistantRevision: null,
+      activeAttempt: null,
+    );
+    await cache.write('acct-a', 'mac', 's1', initial);
+
+    // User scrolls back (loadOlder) and persists seq 1..3 with hasMore=false.
+    await cache.appendEvents(
+      'acct-a',
+      'mac',
+      's1',
+      [
+        for (var i = 1; i <= 3; i++)
+          SessionLogEvent.fromJson({
+            'seq': i,
+            'time': 1750000000000 + i,
+            'type': 'user/message',
+            'data': {
+              'id': 'm$i',
+              'role': 'user',
+              'content': [{'type': 'text', 'text': 'hi $i'}],
+              'source': {'kind': 'user'},
+            },
+          }),
+      ],
+      hasMore: false,
+    );
+
+    // Next cold start reconnect receives a new narrow window seq 5..6 (hasMore=true).
+    final nextWindow = SessionSnapshotEvent(
+      sessionId: 's1',
+      header: _snapshot().header,
+      cursor: 6,
+      events: [
+        for (var i = 5; i <= 6; i++)
+          SessionLogEvent.fromJson({
+            'seq': i,
+            'time': 1750000000000 + i,
+            'type': 'user/message',
+            'data': {
+              'id': 'm$i',
+              'role': 'user',
+              'content': [{'type': 'text', 'text': 'hi $i'}],
+              'source': {'kind': 'user'},
+            },
+          }),
+      ],
+      hasMore: true,
+      projections: const SessionProjections(-1, {'title': 'merged'}),
+      assistantRevision: null,
+      activeAttempt: null,
+    );
+    await cache.write('acct-a', 'mac', 's1', nextWindow);
+
+    final loaded = await cache.read('acct-a', 'mac', 's1');
+    expect(loaded, isNotNull);
+    expect(loaded!.cursor, 6);
+    expect(loaded.hasMore, isFalse, reason: 'older persisted history already reached seq 1');
+    expect(loaded.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6]);
+  });
+
+  test('deleteSession removes only the target session', () async {
+    await cache.write('acct-a', 'mac', 's1', _snapshot(records: 2));
+    await cache.write('acct-a', 'mac', 's2', _snapshot(records: 3));
+    await cache.deleteSession('acct-a', 'mac', 's1');
+    expect(await cache.read('acct-a', 'mac', 's1'), isNull);
+    expect(await cache.read('acct-a', 'mac', 's2'), isNotNull);
   });
 }

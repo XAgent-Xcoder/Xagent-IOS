@@ -776,10 +776,12 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
     final snapshots = ref.read(sessionSnapshotCacheProvider.future);
     final lists = ref.read(sessionListCacheProvider.future);
     await Future.wait<void>([
-      snapshots.then((cache) => cache.clearAccount(accountId)),
-      lists.then((cache) async {
-        await cache?.clearAccount(accountId);
-      }),
+      snapshots.then((cache) => cache.clearAccount(accountId)).catchError((Object _) {}),
+      lists
+          .then((cache) async {
+            await cache?.clearAccount(accountId);
+          })
+          .catchError((Object _) {}),
     ]);
   }
 
