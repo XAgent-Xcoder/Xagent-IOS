@@ -631,6 +631,24 @@ void main() {
       );
     });
 
+    test('Hosts advertising legacy session format v1 are refused with legacy format message', () async {
+      final target = await signInAndFindHost();
+      host.capabilities = ['harness.remote.v1'];
+      await expectLater(
+        account.connectHost(target, muxOptions: fastMux),
+        throwsA(
+          isA<RemoteConnectException>()
+              .having((e) => e.code, 'code', 'HARNESS_VERSION_INCOMPATIBLE')
+              .having(
+                (e) => e.failure.message,
+                'message',
+                'The Host reports the legacy session format (v1), which is incompatible with this client (Session V3).',
+              )
+              .having((e) => e.failure.retryable, 'retryable', isFalse),
+        ),
+      );
+    });
+
     test('being replaced by another client of the same device stops the reconnect loop', () async {
       final target = await signInAndFindHost();
       final client = await account.connectHost(target, muxOptions: fastMux);

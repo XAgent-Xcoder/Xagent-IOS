@@ -20,8 +20,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../pets/pet_signals.dart' show petSignalsProvider;
 import 'connection_state.dart' show HostConnection, activeConnectionProvider;
 import 'drawer_view_state.dart' show drawerScopeProvider;
-import 'hosts_state.dart' show HostKind, activeHostProvider, relayAccountProvider;
+import 'hosts_state.dart' show activeHostProvider, relayAccountProvider;
 import 'notify_state.dart' show appForegroundProvider;
+import 'persistence_scope.dart' show persistenceAccountFor;
 import 'session_snapshot_cache.dart';
 import 'sessions_state.dart' show currentSessionProvider;
 
@@ -180,9 +181,11 @@ class IdleSyncController extends Notifier<bool> {
   void _evaluate() {
     if (_passRunning) return;
     final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider).value?.user?.id;
-    if (accountId == null || accountId.isEmpty) return;
+    final accountId = persistenceAccountFor(
+      host,
+      relayAccountId: ref.read(relayAccountProvider).value?.user?.id,
+    );
+    if (accountId == null) return;
 
     final conn = ref.read(activeConnectionProvider);
     if (conn is! AsyncData<HostConnection?> || conn.value == null) return;

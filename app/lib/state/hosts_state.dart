@@ -20,6 +20,7 @@ import 'read_list_epoch.dart';
 import 'session_list_cache.dart';
 import 'session_media_cache.dart';
 import 'session_snapshot_cache.dart';
+import 'persistence_scope.dart';
 import 'login_sheet.dart';
 import 'platform_state.dart' show isIosProvider;
 
@@ -216,7 +217,8 @@ class HostsController extends Notifier<HostsState> {
     );
   }
 
-  /// Removes the host and its secrets; switches back to 本机 if it was active.
+  /// Removes the host, its secrets, and its locally persisted cache; switches
+  /// back to 本机 if it was active.
   Future<void> removeSsh(String id) async {
     await _loaded;
     await _persist([...state.ssh.where((h) => h.id != id)]);
@@ -225,7 +227,29 @@ class HostsController extends Notifier<HostsState> {
         await _secrets.delete(key);
       } catch (_) {}
     }
+    unawaited(_clearSshCache(id));
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h == HostRef.ssh(id)));
+  }
+
+  Future<void> _clearSshCache(String hostId) async {
+    try {
+      final snapshots = await ref.read(sessionSnapshotCacheProvider.future);
+      await snapshots.deleteHost(sshPersistenceAccount, hostId);
+    } on Object {
+      // Best-effort cache cleanup.
+    }
+    try {
+      final lists = await ref.read(sessionListCacheProvider.future);
+      await lists?.deleteHost(sshPersistenceAccount, hostId);
+    } on Object {
+      // Best-effort cache cleanup.
+    }
+    try {
+      final media = await ref.read(sessionMediaCacheProvider.future);
+      await media.deleteHost(sshPersistenceAccount, hostId);
+    } on Object {
+      // Best-effort cache cleanup.
+    }
   }
 
   /// Trust on first use: remembers the key the person accepted.

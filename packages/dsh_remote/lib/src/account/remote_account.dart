@@ -1723,7 +1723,7 @@ class RemoteAccount {
           RemoteFailure(
             'HARNESS_VERSION_INCOMPATIBLE',
             v1
-                ? 'The Host runs a pre-0.1.5 DSH (Session format v1); this client needs DSH 0.2.x (Session V3).'
+                ? 'The Host reports the legacy session format (v1), which is incompatible with this client (Session V3).'
                 : 'The Host exposes no Typert Remote carrier (harness.remote.v3); update its ds-harness-remote plugin.',
             retryable: false,
           ),

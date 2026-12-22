@@ -237,4 +237,100 @@ void main() {
     expect(await cache.read('acct-a', 'mac', 's1'), isNull);
     expect(await cache.read('acct-a', 'mac', 's2'), isNotNull);
   });
+
+  test('tail-window read caps events and sets hasMore when older rows remain in SQLite', () async {
+    await cache.write('acct-a', 'mac', 's1', _snapshot(records: 10));
+    final tail = await cache.read('acct-a', 'mac', 's1', maxTailEvents: 3);
+    expect(tail, isNotNull);
+    expect(tail!.events.map((e) => e.seq), [8, 9, 10]);
+    expect(tail.hasMore, isTrue, reason: 'seq 1..7 remain in SQLite');
+
+    final page1 = await cache.pageBefore('acct-a', 'mac', 's1', beforeSeq: 8, maxEvents: 3);
+    expect(page1, isNotNull);
+    expect(page1!.events.map((e) => e.seq), [5, 6, 7]);
+    expect(page1.hasMore, isTrue);
+
+    final page2 = await cache.pageBefore('acct-a', 'mac', 's1', beforeSeq: 5, maxEvents: 10);
+    expect(page2, isNotNull);
+    expect(page2!.events.map((e) => e.seq), [1, 2, 3, 4]);
+    expect(page2.hasMore, isFalse, reason: 'reached seq 1 and meta.has_more is false');
+
+    expect(await cache.pageBefore('acct-a', 'mac', 's1', beforeSeq: 1), isNull);
+  });
+
+  test('credentials are masked before hitting SQLite', () async {
+    final secretSnap = SessionSnapshotEvent(
+      sessionId: 's1',
+      header: _snapshot().header,
+      cursor: 1,
+      events: [
+        SessionLogEvent.fromJson({
+          'seq': 1,
+          'time': 1750000000001,
+          'type': 'user/message',
+          'data': {
+            'id': 'm1',
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': 'key=sk-ant-secret12345678 token=ghp_1234567890abcdef1234'},
+            ],
+            'source': {'kind': 'user'},
+          },
+        }),
+      ],
+      hasMore: false,
+      projections: const SessionProjections(1, {'title': 'Bearer abcdefghijklmnop1234'}),
+      assistantRevision: null,
+      activeAttempt: null,
+    );
+    await cache.write('acct-a', 'mac', 's1', secretSnap);
+    final loaded = await cache.read('acct-a', 'mac', 's1');
+    expect(loaded, isNotNull);
+    final text = ((loaded!.events.single.data['content'] as List).first as Map)['text'] as String;
+    expect(text, contains('[已脱敏]'));
+    expect(text, isNot(contains('sk-ant-secret12345678')));
+    expect(text, isNot(contains('ghp_1234567890abcdef1234')));
+    expect(loaded.projections.title, 'Bearer [已脱敏]');
+  });
+
+  test('contiguity guard buffers high-seq gap until bridge arrives, without advancing cursor', () async {
+    await cache.write('acct-a', 'mac', 's1', _snapshot(records: 2));
+    // Simulate snapshotFirst tail window [5, 6] arriving before gap [3, 4].
+    SessionLogEvent msg(int seq) => SessionLogEvent.fromJson({
+      'seq': seq,
+      'time': 1750000000000 + seq,
+      'type': 'user/message',
+      'data': {
+        'id': 'm$seq',
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': 'hi $seq'},
+        ],
+        'source': {'kind': 'user'},
+      },
+    });
+    await cache.appendEvents('acct-a', 'mac', 's1', [msg(5), msg(6)], cursor: 6);
+
+    // SQLite must still hold only [1, 2] with cursor=2 (no permanent hole).
+    final beforeBridge = await cache.read('acct-a', 'mac', 's1');
+    expect(beforeBridge!.cursor, 2);
+    expect(beforeBridge.events.map((e) => e.seq), [1, 2]);
+
+    // Gap fill [3, 4] lands: buffered [5, 6] flush contiguously and cursor reaches 6.
+    await cache.appendEvents('acct-a', 'mac', 's1', [msg(3), msg(4)]);
+    final afterBridge = await cache.read('acct-a', 'mac', 's1');
+    expect(afterBridge!.cursor, 6);
+    expect(afterBridge.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6]);
+  });
+
+  test('deleteHost drops only that host and default retention caps are raised', () async {
+    expect(cache.maxSessions, 256);
+    expect(cache.maxBytes, 64 * 1024 * 1024);
+
+    await cache.write('ssh', 'box-1', 's1', _snapshot(records: 2));
+    await cache.write('ssh', 'box-2', 's1', _snapshot(records: 2));
+    await cache.deleteHost('ssh', 'box-1');
+    expect(await cache.read('ssh', 'box-1', 's1'), isNull);
+    expect(await cache.read('ssh', 'box-2', 's1'), isNotNull);
+  });
 }

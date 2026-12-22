@@ -11,6 +11,7 @@ import '../companion/companion_state.dart';
 import '../runtime/runtime_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'persistence_scope.dart';
 import 'read_list_cache.dart';
 import 'read_list_identity.dart';
 import 'session_list_cache.dart';
@@ -308,7 +309,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     // Host in the background, instead of a blocking full re-read that flips the
     // drawer offline→updating on every resume from a suspended socket.
     final retained = _origin;
-    if (host.kind == HostKind.relay &&
+    if (isPersistedRemoteHost(host) &&
         retained != null &&
         retained.confirmed &&
         retained.identity == identity &&
@@ -321,7 +322,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       unawaited(_reconcileReconnect(r, conn.client, seq, identity));
       return live;
     }
-    if (_origin == null && host.kind == HostKind.relay) {
+    if (_origin == null && isPersistedRemoteHost(host)) {
       unawaited(_warmWhileLoading(r, host, seq));
     }
     return _buildRead = _load(r, conn.client, seq, identity);
@@ -394,20 +395,22 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   Future<void> _warmSessionList() async {
     if (!ref.mounted || _origin != null) return;
     final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
+    if (!isPersistedRemoteHost(host)) return;
     final seq = _loadSeq;
     final cached = await _cachedSessionList(ref, host);
     if (cached.isEmpty || !ref.mounted || seq != _loadSeq || _origin != null) return;
     state = AsyncData(ref.read(readListCacheProvider).stamp(cached, null, Object()));
   }
 
-  /// Reads the last cached session list for this host, if any. Only relay hosts
-  /// are cached (local/SSH sessions are not remote-recoverable the same way, and
-  /// an unsigned-in relay has no account key).
+  /// Reads the last cached session list for this host (Relay or SSH), if any.
   Future<List<SessionSummary>> _cachedSessionList(Ref r, HostRef host) async {
-    if (host.kind != HostKind.relay) return const [];
-    final accountId = r.read(relayAccountProvider.select((a) => a.value?.user?.id));
-    if (accountId == null || accountId.isEmpty) return const [];
+    final accountId = persistenceAccountFor(
+      host,
+      relayAccountId: host.kind == HostKind.relay
+          ? r.read(relayAccountProvider.select((a) => a.value?.user?.id))
+          : null,
+    );
+    if (accountId == null) return const [];
     final cache = await r.read(sessionListCacheProvider.future);
     return (await cache?.read(accountId, host.id)) ?? const [];
   }
@@ -415,9 +418,14 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   /// Incrementally persists a single added/updated session summary row.
   Future<void> _upsertSessionSummary(SessionSummary summary) async {
     final host = _host;
-    if (host == null || host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider.select((a) => a.value?.user?.id));
-    if (accountId == null || accountId.isEmpty) return;
+    if (host == null) return;
+    final accountId = persistenceAccountFor(
+      host,
+      relayAccountId: host.kind == HostKind.relay
+          ? ref.read(relayAccountProvider.select((a) => a.value?.user?.id))
+          : null,
+    );
+    if (accountId == null) return;
     final cache = await ref.read(sessionListCacheProvider.future);
     await cache?.upsert(accountId, host.id, summary);
   }
@@ -425,10 +433,14 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   /// Writes the host's session list to disk. No-op for a host we don't cache.
   Future<void> _persistSessionList(List<SessionSummary> sessions) async {
     final host = _host;
-    if (host == null || host.kind != HostKind.relay) return;
-    if (sessions.isEmpty) return; // nothing to remember
-    final accountId = ref.read(relayAccountProvider.select((a) => a.value?.user?.id));
-    if (accountId == null || accountId.isEmpty) return;
+    if (host == null || sessions.isEmpty) return;
+    final accountId = persistenceAccountFor(
+      host,
+      relayAccountId: host.kind == HostKind.relay
+          ? ref.read(relayAccountProvider.select((a) => a.value?.user?.id))
+          : null,
+    );
+    if (accountId == null) return;
     final cache = await ref.read(sessionListCacheProvider.future);
     await cache?.write(accountId, host.id, sessions);
   }

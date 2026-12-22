@@ -81,6 +81,16 @@ class SessionMediaCache {
     }
   }
 
+  Future<void> deleteHost(String account, String host) async {
+    if (!LocalSessionStore.isSafeSegment(account) || !LocalSessionStore.isSafeSegment(host)) return;
+    final dir = Directory('${root.path}/$account/$host');
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } on FileSystemException {
+      return;
+    }
+  }
+
   Future<void> clearAccount(String account) async {
     if (!LocalSessionStore.isSafeSegment(account)) return;
     final dir = Directory('${root.path}/$account');

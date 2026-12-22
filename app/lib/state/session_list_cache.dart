@@ -51,6 +51,11 @@ class SessionListCache {
     _store.removeSummary(account, host, sessionId);
   }
 
+  /// Removes all persisted summaries for a deleted host (e.g. removed SSH host).
+  Future<void> deleteHost(String account, String host) async {
+    _store.deleteHostSummaries(account, host);
+  }
+
   /// Removes every persisted list for [account] (the logout cleanup).
   Future<void> clearAccount(String account) => _store.clearAccount(account);
 

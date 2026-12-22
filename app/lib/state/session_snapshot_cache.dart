@@ -6,8 +6,9 @@
 /// that first screen with the previous run's persisted history: `write` merges
 /// an authoritative snapshot into SQLite without discarding older persisted
 /// turns; `appendEvents` incrementally upserts live events and paged older
-/// history (`loadOlder`) by `seq`; `read` reconstructs a `SessionSnapshotEvent`
-/// ready for `ChatTranscript.apply`.
+/// history (`loadOlder`) by `seq`; `read` reconstructs a bounded tail-window
+/// `SessionSnapshotEvent` off the UI thread ready for `ChatTranscript.apply`;
+/// `pageBefore` serves older persisted turns locally before hitting the Host.
 ///
 /// Live parts (running, pendingApprovals, pendingQuestions, activeAttempt) are
 /// deliberately absent from the stored frame — `_retained` does not read them,
@@ -19,6 +20,7 @@
 library;
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,8 +43,13 @@ final sessionSnapshotCacheProvider = FutureProvider<SessionSnapshotCache>((ref) 
 typedef CachedSnapshot = SessionSnapshotEvent?;
 
 class SessionSnapshotCache {
-  SessionSnapshotCache(this.root, {this.maxSessions = 64, this.maxBytes = 16 * 1024 * 1024})
-    : _store = LocalSessionStore(root);
+  SessionSnapshotCache(
+    this.root, {
+    this.maxSessions = 256,
+    this.maxBytes = 64 * 1024 * 1024,
+    this.maxReadEvents = defaultReadMaxEvents,
+    this.maxReadBytes = defaultReadMaxBytes,
+  }) : _store = LocalSessionStore(root);
 
   final Directory root;
 
@@ -53,10 +60,77 @@ class SessionSnapshotCache {
   /// exceeded, and a single snapshot larger than this cap is skipped.
   final int maxBytes;
 
+  /// Tail-window event cap loaded into memory on cold start; older persisted
+  /// events stay in SQLite and are paged in via [pageBefore].
+  final int maxReadEvents;
+
+  /// Tail-window byte cap loaded into memory on cold start.
+  final int maxReadBytes;
+
   final LocalSessionStore _store;
 
-  Future<CachedSnapshot> read(String account, String host, String session) async {
-    return _store.readSnapshot(account, host, session, maxBytes: maxBytes);
+  /// Reads the newest tail window (`<= maxReadEvents`, `<= maxReadBytes`) off
+  /// the UI thread via `Isolate.run`.
+  Future<CachedSnapshot> read(
+    String account,
+    String host,
+    String session, {
+    int? maxTailEvents,
+    int? maxTailBytes,
+  }) async {
+    final rootPath = root.path;
+    final tailEvents = maxTailEvents ?? maxReadEvents;
+    final tailBytes = maxTailBytes ?? maxReadBytes;
+    final capBytes = maxBytes;
+    final (snapshot, corrupt) = await Isolate.run(
+      () => LocalSessionStore.readSnapshotIsolated(
+        rootPath,
+        account,
+        host,
+        session,
+        maxBytes: capBytes,
+        maxTailEvents: tailEvents,
+        maxTailBytes: tailBytes,
+      ),
+    );
+    if (corrupt) {
+      _store.deleteCorruptAccount(account);
+      return null;
+    }
+    if (snapshot != null) {
+      _store.touchSession(account, host, session);
+    }
+    return snapshot;
+  }
+
+  /// Reads one older page of locally persisted events strictly before
+  /// [beforeSeq] off the UI thread, or returns null when SQLite has no older
+  /// events for this session.
+  Future<HistoryPage?> pageBefore(
+    String account,
+    String host,
+    String session, {
+    required int beforeSeq,
+    int maxEvents = defaultPageMaxEvents,
+    int maxBytes = defaultPageMaxBytes,
+  }) async {
+    final rootPath = root.path;
+    final (page, corrupt) = await Isolate.run(
+      () => LocalSessionStore.pageBeforeIsolated(
+        rootPath,
+        account,
+        host,
+        session,
+        beforeSeq: beforeSeq,
+        maxEvents: maxEvents,
+        maxBytes: maxBytes,
+      ),
+    );
+    if (corrupt) {
+      _store.deleteCorruptAccount(account);
+      return null;
+    }
+    return page;
   }
 
   Future<void> write(String account, String host, String session, SessionSnapshotEvent snapshot) async {
@@ -96,6 +170,11 @@ class SessionSnapshotCache {
   /// Removes one deleted session from local persistence.
   Future<void> deleteSession(String account, String host, String session) async {
     _store.deleteSession(account, host, session);
+  }
+
+  /// Removes all persisted sessions for a deleted host (e.g. removed SSH host).
+  Future<void> deleteHost(String account, String host) async {
+    _store.deleteHost(account, host);
   }
 
   /// Removes every persisted session for [account] (the logout cleanup).

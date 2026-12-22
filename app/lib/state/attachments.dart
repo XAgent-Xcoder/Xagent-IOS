@@ -9,7 +9,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../l10n/l10n.dart';
 import 'connection_state.dart';
-import 'hosts_state.dart' show HostKind, activeHostProvider, relayAccountProvider;
+import 'hosts_state.dart' show activeHostProvider, relayAccountProvider;
+import 'persistence_scope.dart';
 import 'session_media_cache.dart';
 
 /// Something picked in the composer and not sent yet.
@@ -284,9 +285,12 @@ final sessionImageProvider = FutureProvider.autoDispose.family<Uint8List, (Strin
   ref.onDispose(() => release?.cancel());
 
   final host = ref.watch(activeHostProvider);
-  final accountId = host.kind == HostKind.relay ? ref.read(relayAccountProvider).value?.user?.id : null;
+  final accountId = persistenceAccountFor(
+    host,
+    relayAccountId: ref.read(relayAccountProvider).value?.user?.id,
+  );
   SessionMediaCache? mediaCache;
-  if (accountId != null && accountId.isNotEmpty) {
+  if (accountId != null) {
     try {
       final cache = await ref.read(sessionMediaCacheProvider.future);
       mediaCache = cache;

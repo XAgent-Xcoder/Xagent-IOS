@@ -14,6 +14,7 @@ import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'persistence_scope.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider;
 import 'run_pulse.dart';
@@ -476,6 +477,16 @@ class ChatController extends Notifier<ChatState> {
   /// meanwhile has its own authoritative snapshot on the way). Relay hosts are
   /// keyed by the signed-in account's user id; other host kinds are not
   /// cached (their sessions are not remote-recoverable the same way).
+  (String accountId, String hostId)? _persistenceScope() {
+    final host = ref.read(activeHostProvider);
+    final accountId = persistenceAccountFor(
+      host,
+      relayAccountId: host.kind == HostKind.relay ? ref.read(relayAccountProvider).value?.user?.id : null,
+    );
+    if (accountId == null) return null;
+    return (accountId, host.id);
+  }
+
   void _warmFirstScreen() {
     // A rebuilt controller comes back with an empty transcript (the previous
     // one was recycled in the background). Warm it from the local snapshot
@@ -483,11 +494,9 @@ class ChatController extends Notifier<ChatState> {
     // replace the cached content with its authoritative snapshot, and a
     // reconnecting one keeps the cached screen visible meanwhile.
     if (_transcript.items.isNotEmpty) return;
-    final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider).value?.user?.id;
-    if (accountId == null || accountId.isEmpty) return;
-    unawaited(_warmFromCache(accountId, host.id));
+    final scope = _persistenceScope();
+    if (scope == null) return;
+    unawaited(_warmFromCache(scope.$1, scope.$2));
   }
 
   Future<void> _warmFromCache(String accountId, String hostId) async {
@@ -504,15 +513,13 @@ class ChatController extends Notifier<ChatState> {
   /// delta snapshots append only their new events and updated cursor/projections
   /// into SQLite without wiping persisted older history.
   Future<void> _persistSnapshot(SessionSnapshotEvent event) async {
-    final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider).value?.user?.id;
-    if (accountId == null || accountId.isEmpty) return;
+    final scope = _persistenceScope();
+    if (scope == null) return;
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
     if (event.isResync) {
       await cache.appendEvents(
-        accountId,
-        host.id,
+        scope.$1,
+        scope.$2,
         sessionId,
         event.events,
         cursor: event.cursor,
@@ -520,7 +527,7 @@ class ChatController extends Notifier<ChatState> {
       );
       return;
     }
-    await cache.write(accountId, host.id, sessionId, event);
+    await cache.write(scope.$1, scope.$2, sessionId, event);
   }
 
   /// Buffers live durable [SessionLogEvent]s and flushes them incrementally to
@@ -530,8 +537,7 @@ class ChatController extends Notifier<ChatState> {
   Timer? _persistFlushTimer;
 
   void _enqueueIncrementalEvent(SessionLogEvent event, {bool flushNow = false}) {
-    final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
+    if (!isPersistedRemoteHost(ref.read(activeHostProvider))) return;
     _pendingPersistEvents.add(event);
     if (flushNow) {
       _persistFlushTimer?.cancel();
@@ -550,23 +556,19 @@ class ChatController extends Notifier<ChatState> {
     final batch = List<SessionLogEvent>.of(_pendingPersistEvents);
     _pendingPersistEvents.clear();
     if (!ref.mounted) return;
-    final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider).value?.user?.id;
-    if (accountId == null || accountId.isEmpty) return;
+    final scope = _persistenceScope();
+    if (scope == null) return;
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
-    await cache.appendEvents(accountId, host.id, sessionId, batch, cursor: _transcript.cursor);
+    await cache.appendEvents(scope.$1, scope.$2, sessionId, batch, cursor: _transcript.cursor);
   }
 
   Future<void> _persistOlderPage(HistoryPage page) async {
-    final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider).value?.user?.id;
-    if (accountId == null || accountId.isEmpty) return;
+    final scope = _persistenceScope();
+    if (scope == null) return;
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
     await cache.appendEvents(
-      accountId,
-      host.id,
+      scope.$1,
+      scope.$2,
       sessionId,
       page.events,
       hasMore: page.hasMore,
@@ -574,15 +576,13 @@ class ChatController extends Notifier<ChatState> {
   }
 
   Future<void> _deletePersistedSession() async {
-    final host = ref.read(activeHostProvider);
-    if (host.kind != HostKind.relay) return;
-    final accountId = ref.read(relayAccountProvider).value?.user?.id;
-    if (accountId == null || accountId.isEmpty) return;
+    final scope = _persistenceScope();
+    if (scope == null) return;
     final cache = await ref.read(sessionSnapshotCacheProvider.future);
-    await cache.deleteSession(accountId, host.id, sessionId);
+    await cache.deleteSession(scope.$1, scope.$2, sessionId);
     try {
       final media = await ref.read(sessionMediaCacheProvider.future);
-      await media.deleteSession(accountId, host.id, sessionId);
+      await media.deleteSession(scope.$1, scope.$2, sessionId);
     } on Object {
       // Best-effort media cleanup.
     }
@@ -989,12 +989,13 @@ class ChatController extends Notifier<ChatState> {
     // cards forwarded only by the previous watch and settled while it was away.
     // Retire local cards before replay; consent and in-flight answers stay intact.
     _retireHostRequests();
-    // A remote (relay) Host's default window (50 turns / 500 messages) can be
-    // multi-MB over the tunnel, yet the first screen shows only a few turns.
-    // Tighten it for relay hosts; `loadOlder` pages back at the full window.
-    // Local engines pass the client default literals — never null, which the
-    // Host would answer with its own mid-turn cut.
-    final remote = ref.read(activeHostProvider).kind == HostKind.relay;
+    // A remote (relay or SSH) Host's default window (50 turns / 500 messages)
+    // can be multi-MB over the tunnel, yet the first screen shows only a few
+    // turns. Tighten it for remote hosts; `loadOlder` pages back locally first,
+    // then from the Host at the full window. Local engines pass the client
+    // default literals — never null, which the Host would answer with its own
+    // mid-turn cut.
+    final remote = isPersistedRemoteHost(ref.read(activeHostProvider));
     // When SQLite (or an earlier watch) has already warmed this relay session,
     // resume incrementally from its durable cursor: request a minimal tail
     // window instead of re-downloading 200 messages, preserve already-warmed
@@ -2200,19 +2201,50 @@ class ChatController extends Notifier<ChatState> {
   Future<void> loadOlder() async {
     final client = _client;
     final oldest = _transcript.oldestSeq;
-    if (client == null || oldest == null || !_transcript.hasMoreHistory || state.loadingOlder) {
+    if (oldest == null || !_transcript.hasMoreHistory || state.loadingOlder) {
       return;
     }
     final owner = ref;
-    final generation = client.mux.generation;
+    final scope = _persistenceScope();
+    final generation = client?.mux.generation;
     final request = _historyRead = Object();
-    bool current() =>
+    bool currentLocal() => owner.mounted && identical(_historyRead, request);
+    bool currentRemote() =>
         owner.mounted &&
         identical(_historyRead, request) &&
         identical(_client, client) &&
-        identical(client.mux.generation, generation);
+        identical(client?.mux.generation, generation);
     state = state.copyWith(loadingOlder: true);
     try {
+      // Local-first pagination: serve already-persisted older turns from SQLite
+      // with zero RPC (also works offline before a Host connection lands).
+      if (scope != null) {
+        final cache = await ref.read(sessionSnapshotCacheProvider.future);
+        final localPage = await cache.pageBefore(
+          scope.$1,
+          scope.$2,
+          sessionId,
+          beforeSeq: oldest,
+        );
+        if (!currentLocal()) return;
+        if (localPage != null && localPage.events.isNotEmpty) {
+          _transcript.prependHistory(localPage);
+          _dropEchoed(localPage.events);
+          _transcript.events.forEach(_applyCommandEvent);
+          _historyRead = null;
+          state = state.copyWith(loadingOlder: false);
+          _publish();
+          return;
+        }
+      }
+
+      if (client == null) {
+        if (!currentLocal()) return;
+        _historyRead = null;
+        state = state.copyWith(loadingOlder: false);
+        return;
+      }
+
       // Same window as the official web client: back to a turn start (at
       // least 50 messages, two turns), so the oldest loaded turn keeps its
       // `turn/start` (footnote, fold); 500 caps one giant turn.
@@ -2223,7 +2255,7 @@ class ChatController extends Notifier<ChatState> {
         maxMessages: 500,
         turnWindow: const TurnWindow(50, 2),
       );
-      if (!current()) return;
+      if (!currentRemote()) return;
       _transcript.prependHistory(page);
       _dropEchoed(page.events);
       // A done event may have arrived before its run was loaded. Fold the
@@ -2234,7 +2266,7 @@ class ChatController extends Notifier<ChatState> {
       state = state.copyWith(loadingOlder: false);
       _publish();
     } catch (e) {
-      if (!current()) return;
+      if (!currentLocal()) return;
       _historyRead = null;
       state = state.copyWith(loadingOlder: false, error: chatErrorText(e, action: appL10n.stateChatHistoryFailed));
     }
